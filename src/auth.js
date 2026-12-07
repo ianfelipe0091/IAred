@@ -32,10 +32,15 @@ export const authClient = () => client;
 // Histórico na conta (banco configurado pelo admin); senão, só neste navegador.
 export const historyInCloud = () => cloudEnabled;
 
-export async function currentUser() {
+// Desiste em poucos segundos se a Supabase não responder (projeto pausado ou fora do ar),
+// em vez de deixar o app preso carregando enquanto o login tenta de novo.
+export async function currentUser(timeoutMs = 8000) {
   if (!client) return null;
-  const { data } = await client.auth.getSession();
-  return data.session?.user ?? null;
+  let timer;
+  const timeout = new Promise((resolve) => (timer = setTimeout(() => resolve("timeout"), timeoutMs)));
+  const result = await Promise.race([client.auth.getSession(), timeout]).finally(() => clearTimeout(timer));
+  if (result === "timeout") throw new Error("timeout");
+  return result.data.session?.user ?? null;
 }
 
 // Cabeçalhos das chamadas à API, com o token de acesso quando há login.

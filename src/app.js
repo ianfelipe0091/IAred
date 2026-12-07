@@ -1037,7 +1037,13 @@ loadEngine();
 (async () => {
   const client = await initAuth();
   if (!client) return enterApp(null);
-  const user = await currentUser(); // espera o login ler a sessão do link de email, se houver
+  let user;
+  try {
+    user = await currentUser(); // espera o login ler a sessão do link de email, se houver
+  } catch {
+    setAuthMode("login");
+    return showAuth("Sem conexão com o serviço de login. Tente de novo em alguns minutos.");
+  }
   // Tira do endereço os dados do link de email.
   if (AUTH_HASH.has("type") || AUTH_HASH.has("error")) history.replaceState(null, "", location.pathname);
   if (user && RECOVERY) {
