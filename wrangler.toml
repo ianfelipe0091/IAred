@@ -14,7 +14,7 @@ id = "1871b0b2e1944dea88e70521653f77ab"
 
 [vars]
 # Projeto da Supabase usado no cadastro e login dos usuários (a chave pública é colada no painel).
-SUPABASE_URL = "https://vgypgqnkyxxpnghcbfmc.supabase.co"
+SUPABASE_URL = "https://bemedskufwgtqbhxwssx.supabase.co"
 
 # Painel administrativo (/admin): usuário e senha nos secrets ADMIN_USER e ADMIN_PASSWORD.
 #   npx wrangler pages secret put ADMIN_USER --project-name kira
