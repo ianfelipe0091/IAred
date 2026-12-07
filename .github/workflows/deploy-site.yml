@@ -1,0 +1,28 @@
+# Publica o site do KIRA no Cloudflare Pages.
+# Precisa do secret CLOUDFLARE_API_TOKEN no repositório (Settings → Secrets and variables → Actions).
+name: Publicar o site
+
+on:
+  push:
+    branches: ["claude/tender-dirac-twvlok"]
+    paths-ignore: ["agent/**", "README.md"]
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: 7b0a07248c6d59fdab7fed3f4f09e41a
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - name: Publicar
+        if: env.CLOUDFLARE_API_TOKEN != ''
+        run: npm run deploy
+      - name: Falta o token
+        if: env.CLOUDFLARE_API_TOKEN == ''
+        run: echo "::warning::Adicione o secret CLOUDFLARE_API_TOKEN para publicar o site automaticamente."

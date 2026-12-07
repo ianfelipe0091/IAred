@@ -1,0 +1,291 @@
+// Ferramentas do KIRA Agent: o que a IA pode fazer no computador. Rodam no processo principal do
+// Electron (Node), só depois da aprovação do usuário. Funcionam no Windows, no macOS e no Linux.
+"use strict";
+
+const os = require("node:os");
+const fs = require("node:fs/promises");
+const path = require("node:path");
+const { exec } = require("node:child_process");
+
+const MAX_OUTPUT = 20_000;
+const IS_WIN = process.platform === "win32";
+const IS_MAC = process.platform === "darwin";
+
+const clip = (text) => {
+  const s = String(text ?? "");
+  return s.length > MAX_OUTPUT ? `${s.slice(0, MAX_OUTPUT / 2)}\n[… ${s.length - MAX_OUTPUT} caracteres omitidos …]\n${s.slice(-MAX_OUTPUT / 2)}` : s;
+};
+
+function sh(command, { timeout = 60_000, cwd } = {}) {
+  return new Promise((resolve) => {
+    exec(
+      command,
+      { timeout, cwd: cwd || os.homedir(), maxBuffer: 16 * 1024 * 1024, windowsHide: true, shell: IS_WIN ? "powershell.exe" : undefined },
+      (err, stdout, stderr) => {
+        resolve({
+          code: err ? (err.killed ? "tempo esgotado" : err.code ?? 1) : 0,
+          stdout: stdout || "",
+          stderr: stderr || "",
+        });
+      },
+    );
+  });
+}
+
+const showRun = (r) =>
+  clip([r.stdout.trim(), r.stderr.trim() ? `[stderr]\n${r.stderr.trim()}` : "", r.code !== 0 ? `[código de saída: ${r.code}]` : ""].filter(Boolean).join("\n\n") || "(sem saída)");
+
+const expandHome = (p) => (String(p || "").startsWith("~") ? path.join(os.homedir(), String(p).slice(1)) : String(p || ""));
+
+// Comandos que mudam o sistema pedem aprovação toda vez, mesmo com "Executar comandos" liberado.
+const CHANGES_SYSTEM =
+  /\b(rm|rmdir|del|erase|rd|format|mkfs|dd|shutdown|reboot|halt|poweroff|kill|killall|pkill|taskkill|stop-process|remove-item|move-item|rename-item|set-itemproperty|new-itemproperty|reg\s+(add|delete)|sc\s+(delete|stop|config)|chmod|chown|chattr|useradd|userdel|usermod|passwd|net\s+user|apt(-get)?|yum|dnf|pacman|brew|choco|winget|pip|npm|systemctl|launchctl|service|crontab|schtasks|mv|cp|tee|truncate|curl|wget|invoke-webrequest|iwr|set-executionpolicy|diskpart|bcdedit|netsh|iptables|ufw|firewall-cmd|defaults\s+write|sudo)\b|>|\|\s*(sh|bash|iex|invoke-expression)\b/i;
+
+const tools = [
+  {
+    name: "system_info",
+    description: "Informações do computador: sistema operacional, CPU, memória, tempo ligado, carga e espaço em disco.",
+    parameters: { type: "object", properties: {}, additionalProperties: false },
+    readOnly: true,
+    label: "Ver informações do sistema",
+    async run() {
+      const cpus = os.cpus();
+      const gb = (n) => `${(n / 1024 ** 3).toFixed(1)} GB`;
+      const disks = IS_WIN
+        ? await sh("Get-PSDrive -PSProvider FileSystem | Select-Object Name,@{n='UsadoGB';e={[math]::Round($_.Used/1GB,1)}},@{n='LivreGB';e={[math]::Round($_.Free/1GB,1)}} | Format-Table -AutoSize | Out-String")
+        : await sh("df -h");
+      return clip(
+        [
+          `Sistema: ${os.type()} ${os.release()} (${process.platform}, ${os.arch()})`,
+          `Nome do computador: ${os.hostname()}`,
+          `CPU: ${cpus[0]?.model || "?"} (${cpus.length} núcleos)`,
+          `Memória: ${gb(os.totalmem() - os.freemem())} usada de ${gb(os.totalmem())} (${Math.round((1 - os.freemem() / os.totalmem()) * 100)}%)`,
+          `Ligado há: ${(os.uptime() / 3600).toFixed(1)} h`,
+          IS_WIN ? "" : `Carga média (1/5/15 min): ${os.loadavg().map((n) => n.toFixed(2)).join(" / ")}`,
+          `Usuário: ${os.userInfo().username} · pasta pessoal: ${os.homedir()}`,
+          `\nDiscos:\n${showRun(disks)}`,
+        ]
+          .filter(Boolean)
+          .join("\n"),
+      );
+    },
+  },
+  {
+    name: "list_processes",
+    description: "Lista os processos que mais usam CPU ou memória.",
+    parameters: {
+      type: "object",
+      properties: {
+        sort_by: { type: "string", enum: ["cpu", "memory"], description: "Ordenar por CPU ou memória." },
+        limit: { type: "integer", minimum: 1, maximum: 100, description: "Quantos processos mostrar (padrão 25)." },
+      },
+      additionalProperties: false,
+    },
+    readOnly: true,
+    label: "Ver processos em execução",
+    async run({ sort_by = "cpu", limit = 25 }) {
+      const n = Math.min(Math.max(Number(limit) || 25, 1), 100);
+      const cmd = IS_WIN
+        ? `Get-Process | Sort-Object ${sort_by === "memory" ? "WorkingSet64" : "CPU"} -Descending | Select-Object -First ${n} Id,ProcessName,@{n='CPU(s)';e={[math]::Round($_.CPU,1)}},@{n='MemMB';e={[math]::Round($_.WorkingSet64/1MB)}} | Format-Table -AutoSize | Out-String -Width 200`
+        : IS_MAC
+          ? `ps -Ao pid,pcpu,pmem,comm ${sort_by === "memory" ? "-m" : "-r"} | head -n ${n + 1}`
+          : `ps -eo pid,pcpu,pmem,comm --sort=-${sort_by === "memory" ? "pmem" : "pcpu"} | head -n ${n + 1}`;
+      return showRun(await sh(cmd));
+    },
+  },
+  {
+    name: "network_connections",
+    description: "Mostra as portas abertas (em escuta) e os programas responsáveis.",
+    parameters: { type: "object", properties: {}, additionalProperties: false },
+    readOnly: true,
+    label: "Ver portas e conexões de rede",
+    async run() {
+      const cmd = IS_WIN
+        ? "Get-NetTCPConnection -State Listen | Select-Object LocalAddress,LocalPort,OwningProcess,@{n='Programa';e={(Get-Process -Id $_.OwningProcess -ErrorAction SilentlyContinue).ProcessName}} | Sort-Object LocalPort | Format-Table -AutoSize | Out-String -Width 200"
+        : IS_MAC
+          ? "lsof -nP -iTCP -sTCP:LISTEN; lsof -nP -iUDP"
+          : "ss -tulpn 2>/dev/null || netstat -tulpn";
+      return showRun(await sh(cmd));
+    },
+  },
+  {
+    name: "read_logs",
+    description: "Lê os eventos recentes do sistema (Visualizador de Eventos no Windows, log unificado no macOS, journalctl no Linux).",
+    parameters: {
+      type: "object",
+      properties: {
+        lines: { type: "integer", minimum: 10, maximum: 500, description: "Quantos eventos (padrão 100)." },
+        errors_only: { type: "boolean", description: "Só erros e avisos." },
+      },
+      additionalProperties: false,
+    },
+    readOnly: true,
+    label: "Ler logs do sistema",
+    async run({ lines = 100, errors_only = false }) {
+      const n = Math.min(Math.max(Number(lines) || 100, 10), 500);
+      const cmd = IS_WIN
+        ? `Get-WinEvent -LogName System -MaxEvents ${n * (errors_only ? 5 : 1)} | ${errors_only ? "Where-Object { $_.Level -le 3 } | " : ""}Select-Object -First ${n} TimeCreated,LevelDisplayName,ProviderName,Id,Message | Format-List | Out-String -Width 300`
+        : IS_MAC
+          ? `log show --last 1h --style compact ${errors_only ? "--predicate 'messageType == error OR messageType == fault'" : ""} | tail -n ${n}`
+          : `journalctl -n ${n} --no-pager ${errors_only ? "-p warning" : ""}`;
+      return showRun(await sh(cmd, { timeout: 90_000 }));
+    },
+  },
+  {
+    name: "list_directory",
+    description: "Lista arquivos e pastas de um diretório, com tamanho e data de modificação.",
+    parameters: {
+      type: "object",
+      properties: { path: { type: "string", description: "Caminho da pasta (aceita ~)." } },
+      required: ["path"],
+      additionalProperties: false,
+    },
+    readOnly: true,
+    label: "Listar pastas",
+    async run({ path: p }) {
+      const dir = expandHome(p);
+      const entries = await fs.readdir(dir, { withFileTypes: true });
+      const rows = await Promise.all(
+        entries.slice(0, 500).map(async (e) => {
+          const st = await fs.stat(path.join(dir, e.name)).catch(() => null);
+          return `${e.isDirectory() ? "[pasta]" : "       "} ${e.name}${st && !e.isDirectory() ? `  (${(st.size / 1024).toFixed(1)} KB)` : ""}${st ? `  ${st.mtime.toISOString().slice(0, 16)}` : ""}`;
+        }),
+      );
+      return clip(`${dir}\n${rows.join("\n")}${entries.length > 500 ? `\n… e mais ${entries.length - 500} itens` : ""}`);
+    },
+  },
+  {
+    name: "read_file",
+    description: "Lê o conteúdo de um arquivo de texto (configurações, logs, scripts).",
+    parameters: {
+      type: "object",
+      properties: {
+        path: { type: "string", description: "Caminho do arquivo (aceita ~)." },
+        tail_lines: { type: "integer", minimum: 1, maximum: 5000, description: "Ler só as últimas N linhas (bom para logs)." },
+      },
+      required: ["path"],
+      additionalProperties: false,
+    },
+    readOnly: true,
+    label: "Ler arquivos",
+    async run({ path: p, tail_lines }) {
+      const file = expandHome(p);
+      const st = await fs.stat(file);
+      if (st.size > 50 * 1024 * 1024 && !tail_lines) return "Arquivo grande demais (mais de 50 MB). Use tail_lines para ler o final.";
+      const text = await fs.readFile(file, "utf8");
+      return clip(tail_lines ? text.split(/\r?\n/).slice(-tail_lines).join("\n") : text);
+    },
+  },
+  {
+    name: "search_files",
+    description: "Procura arquivos pelo nome dentro de uma pasta (inclui subpastas).",
+    parameters: {
+      type: "object",
+      properties: {
+        path: { type: "string", description: "Pasta onde procurar (aceita ~)." },
+        name_contains: { type: "string", description: "Trecho do nome do arquivo (sem diferenciar maiúsculas)." },
+        max_results: { type: "integer", minimum: 1, maximum: 500 },
+      },
+      required: ["path", "name_contains"],
+      additionalProperties: false,
+    },
+    readOnly: true,
+    label: "Procurar arquivos",
+    async run({ path: p, name_contains, max_results = 100 }) {
+      const root = expandHome(p);
+      const needle = String(name_contains).toLowerCase();
+      const found = [];
+      const max = Math.min(Number(max_results) || 100, 500);
+      const deadline = Date.now() + 20_000;
+      const walk = async (dir, depth) => {
+        if (found.length >= max || depth > 12 || Date.now() > deadline) return;
+        const entries = await fs.readdir(dir, { withFileTypes: true }).catch(() => []);
+        for (const e of entries) {
+          if (found.length >= max) return;
+          const full = path.join(dir, e.name);
+          if (e.name.toLowerCase().includes(needle)) found.push(full);
+          if (e.isDirectory() && !e.isSymbolicLink() && !["node_modules", ".git", "$Recycle.Bin"].includes(e.name)) await walk(full, depth + 1);
+        }
+      };
+      await walk(root, 0);
+      return found.length ? clip(found.join("\n")) : "Nenhum arquivo encontrado.";
+    },
+  },
+  {
+    name: "run_command",
+    description: `Executa um comando no terminal do computador (${IS_WIN ? "PowerShell" : "shell padrão"}) e devolve a saída. Prefira comandos de leitura; comandos que alteram o sistema sempre pedem nova aprovação.`,
+    parameters: {
+      type: "object",
+      properties: {
+        command: { type: "string", description: "O comando a executar." },
+        timeout_seconds: { type: "integer", minimum: 1, maximum: 600, description: "Tempo máximo (padrão 60 s)." },
+      },
+      required: ["command"],
+      additionalProperties: false,
+    },
+    readOnly: false,
+    label: "Executar comandos no terminal",
+    alwaysAsk: (args) => CHANGES_SYSTEM.test(String(args.command || "")),
+    async run({ command, timeout_seconds = 60 }) {
+      return showRun(await sh(String(command), { timeout: Math.min(Number(timeout_seconds) || 60, 600) * 1000 }));
+    },
+  },
+];
+
+// Ferramentas de agendamento: implementadas no processo principal (main.js), descritas aqui.
+const scheduleTools = [
+  {
+    name: "schedule_task",
+    description:
+      "Agenda uma tarefa recorrente do agente (ex.: checagem diária de segurança). Na hora marcada, o KIRA Agent roda o pedido sozinho, só com ferramentas já liberadas e sem comandos que alteram o sistema, e guarda o relatório.",
+    parameters: {
+      type: "object",
+      properties: {
+        name: { type: "string", description: "Nome curto da tarefa." },
+        prompt: { type: "string", description: "O que o agente deve fazer a cada execução." },
+        frequency: { type: "string", enum: ["daily", "weekly", "interval"], description: "Diária, semanal ou a cada N minutos." },
+        time: { type: "string", description: "Hora HH:MM (diária/semanal)." },
+        weekday: { type: "integer", minimum: 0, maximum: 6, description: "Dia da semana para a semanal (0 = domingo)." },
+        every_minutes: { type: "integer", minimum: 15, maximum: 10080, description: "Intervalo em minutos (mínimo 15)." },
+      },
+      required: ["name", "prompt", "frequency"],
+      additionalProperties: false,
+    },
+    readOnly: false,
+    label: "Agendar tarefas",
+  },
+  {
+    name: "list_scheduled_tasks",
+    description: "Lista as tarefas agendadas do KIRA Agent.",
+    parameters: { type: "object", properties: {}, additionalProperties: false },
+    readOnly: true,
+    label: "Ver tarefas agendadas",
+  },
+  {
+    name: "delete_scheduled_task",
+    description: "Remove uma tarefa agendada pelo id.",
+    parameters: { type: "object", properties: { id: { type: "string" } }, required: ["id"], additionalProperties: false },
+    readOnly: false,
+    label: "Remover tarefas agendadas",
+  },
+];
+
+const all = [...tools, ...scheduleTools];
+
+// O que vai para o servidor (e o modelo): nome, descrição e parâmetros.
+const definitions = () => all.map(({ name, description, parameters }) => ({ name, description, parameters }));
+// O que a interface precisa para pedir aprovação.
+const catalog = () => all.map(({ name, label, readOnly }) => ({ name, label, readOnly }));
+
+function needsFreshApproval(name, args) {
+  const tool = all.find((t) => t.name === name);
+  return Boolean(tool?.alwaysAsk?.(args || {}));
+}
+
+async function runTool(name, args) {
+  const tool = tools.find((t) => t.name === name);
+  if (!tool) throw new Error(`Ferramenta desconhecida: ${name}`);
+  return tool.run(args && typeof args === "object" ? args : {});
+}
+
+module.exports = { definitions, catalog, runTool, needsFreshApproval, CHANGES_SYSTEM };

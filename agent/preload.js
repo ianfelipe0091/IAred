@@ -1,0 +1,21 @@
+// Ponte segura entre a interface e o processo principal: só estas funções ficam expostas.
+"use strict";
+
+const { contextBridge, ipcRenderer } = require("electron");
+
+contextBridge.exposeInMainWorld("kira", {
+  info: () => ipcRenderer.invoke("agent:info"),
+  request: (req) => ipcRenderer.invoke("net:request", req),
+  needsFreshApproval: (name, args) => ipcRenderer.invoke("agent:needsFreshApproval", name, args),
+  runTool: (name, args) => ipcRenderer.invoke("agent:runTool", name, args),
+  notify: (title, body) => ipcRenderer.invoke("app:notify", title, body),
+  openExternal: (url) => ipcRenderer.invoke("app:openExternal", url),
+  schedules: {
+    list: () => ipcRenderer.invoke("schedule:list"),
+    remove: (id) => ipcRenderer.invoke("schedule:delete", id),
+    runNow: (id) => ipcRenderer.invoke("schedule:runNow", id),
+    done: (id, summary) => ipcRenderer.invoke("schedule:done", id, summary),
+    onRun: (fn) => ipcRenderer.on("schedule:run", (_e, task) => fn(task)),
+    onChanged: (fn) => ipcRenderer.on("schedule:changed", () => fn()),
+  },
+});

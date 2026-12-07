@@ -71,6 +71,20 @@ Segurança do painel: sessão em cookie `HttpOnly`/`SameSite=Strict` assinado co
 
 Enquanto o painel não tiver uma IA configurada, o secret opcional `ANTHROPIC_API_KEY` continua valendo como chave padrão do Claude.
 
+## KIRA Agent (app de desktop)
+
+A pasta `agent/` tem o **KIRA Agent**, um app (Electron) para Windows, macOS e Linux que transforma os modelos do painel em um agente no computador do usuário: ele investiga lentidão, segurança, rede e logs com ferramentas reais e roda verificações agendadas.
+
+- **Modelos e tokens continuam no servidor:** o app chama `/api/agent/step`, que usa os modelos do painel (formato da OpenAI ou da Anthropic, com *tool calling*) e as mesmas instruções, personalização e limites de uso.
+- **Ferramentas:** informações do sistema, processos, portas e conexões, logs do sistema, listar, ler e procurar arquivos, executar comandos e agendar tarefas.
+- **Permissões:** cada ferramenta pede aprovação na primeira vez e depois fica liberada (dá para revogar em Permissões). Comandos que alteram o sistema (instalar, apagar, encerrar processos, redirecionar saída…) pedem aprovação toda vez.
+- **Tarefas agendadas:** diária, semanal ou por intervalo. Rodam com o app na bandeja, só com ferramentas já liberadas e nunca com comandos que alteram o sistema; o relatório fica no histórico e aparece como notificação.
+- **Segurança do app:** a interface não acessa o Node (contextIsolation e sandbox); as chamadas de rede saem pelo processo principal, só para HTTPS; a CSP bloqueia conexões diretas da página.
+
+Instaladores: a cada tag `agent-v*` (ex.: `agent-v1.0.0`), o GitHub Actions gera `.exe`, `.dmg`, `.AppImage` e `.deb` e publica em **Releases**. Para rodar em desenvolvimento: `cd agent && npm install && npm start`; testes: `npm test`.
+
+O workflow **Publicar o site** publica o KIRA no Cloudflare Pages a cada push, usando o secret `CLOUDFLARE_API_TOKEN` do repositório.
+
 ## Uso responsável
 
 A KIRA foi feita para defesa, desenvolvimento seguro, educação, CTFs e testes autorizados. O prompt de sistema orienta o modelo a recusar ataques sem autorização, criação de malware, roubo de credenciais e afins.

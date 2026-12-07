@@ -1,0 +1,78 @@
+import { authenticate } from "../../_lib/auth.js";
+import { AGENT_INTRO, sanitizeAgentMessages, sanitizeTools } from "../../_lib/agent.js";
+import { loadLimits, loadPromptConfig } from "../../_lib/config.js";
+import { checkLimits, dbFor, dbStatus, loadProfile, recordUsage, serverKey } from "../../_lib/db.js";
+import { json } from "../../_lib/http.js";
+import { buildSystemPrompt } from "../../_lib/prompt.js";
+import { resolveEngine } from "../../_lib/providers.js";
+
+const MAX_TOTAL_CHARS = 1_500_000;
+const OS_NAMES = { win32: "Windows", darwin: "macOS", linux: "Linux" };
+
+// POST: um passo do agente. Recebe a conversa (com os resultados das ferramentas já executadas no
+// computador do usuário) e devolve a resposta do modelo: texto e/ou novas chamadas de ferramenta.
+export async function onRequestPost({ request, env }) {
+  const auth = await authenticate(request, env);
+  if (auth.response) return auth.response;
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ error: "JSON inválido." }, 400);
+  }
+
+  const engine = await resolveEngine(env, body.model);
+  if (!engine) return json({ error: "Nenhum modelo de IA disponível. Configure um modelo no painel." }, 503);
+  if (!engine.complete) return json({ error: "Este modelo não funciona no modo agente. Escolha outro modelo." }, 400);
+
+  const messages = sanitizeAgentMessages(body.messages);
+  const tools = sanitizeTools(body.tools);
+  if (!messages.length || messages[0].role !== "user") return json({ error: "Conversa inválida." }, 400);
+  if (JSON.stringify(messages).length > MAX_TOTAL_CHARS) {
+    return json({ error: "Conversa grande demais para o agente. Comece uma nova." }, 413);
+  }
+
+  // Com o banco ativo, cada passo conta nos limites de uso e a personalização entra no prompt.
+  let profile = null;
+  if (auth.user && (await dbStatus(env)).state === "ready") {
+    const db = dbFor(auth, auth.token, await serverKey(env));
+    const [limit, p] = await Promise.all([loadLimits(env).then((l) => checkLimits(db, l)), loadProfile(db).catch(() => null)]);
+    if (!limit.ok) {
+      const unit = limit.scope === "hour" ? "por hora" : "por dia";
+      return json({ error: `Você atingiu o limite de ${limit.limit} mensagens ${unit}.`, limit: true, retryAt: limit.retryAt }, 429);
+    }
+    profile = p;
+    await recordUsage(db).catch(() => {});
+  }
+
+  const instructions = await loadPromptConfig(env);
+  const os = body.system && typeof body.system === "object" ? body.system : {};
+  const machine = [
+    `Sistema operacional: ${OS_NAMES[os.platform] || String(os.platform || "desconhecido").slice(0, 40)}`,
+    os.release ? `versão ${String(os.release).slice(0, 60)}` : "",
+    os.arch ? `arquitetura ${String(os.arch).slice(0, 20)}` : "",
+    os.shell ? `shell padrão ${String(os.shell).slice(0, 60)}` : "",
+  ]
+    .filter(Boolean)
+    .join(", ");
+  const system = [
+    buildSystemPrompt({
+      general: instructions.all?.text,
+      specific: instructions.models[engine.id]?.text,
+      user: { name: profile?.display_name || auth.user?.name || "", about: profile?.about || "" },
+      timezone: body.timezone,
+    }),
+    AGENT_INTRO,
+    `Computador do usuário: ${machine}.`,
+    body.scheduled ? "Esta é uma tarefa agendada rodando sem o usuário olhando: use só as ferramentas já liberadas, não peça confirmações e termine com um relatório objetivo." : "",
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+
+  try {
+    const result = await engine.complete({ system, messages, tools, signal: AbortSignal.timeout(170_000) });
+    return json({ ...result, label: engine.label, model: engine.id });
+  } catch (err) {
+    return json({ error: engine.describeError(err) }, 502);
+  }
+}

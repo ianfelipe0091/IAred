@@ -1,4 +1,5 @@
 import Anthropic from "@anthropic-ai/sdk";
+import { completeAnthropic, completeChatCompletions } from "./agent.js";
 import { loadModels } from "./config.js";
 
 // Todos os provedores emitem os mesmos eventos para o frontend:
@@ -50,6 +51,8 @@ export function engineFromConfig(config) {
     contextTokens: config.contextTokens || 128000,
     maxTokens: config.maxOutput || 8192,
     stream: (args) => (anthropic ? streamAnthropic(config, args) : streamChatCompletions(config, args)),
+    // Modo agente: uma resposta inteira, com possíveis chamadas de ferramenta.
+    complete: (args) => (anthropic ? completeAnthropic(config, args) : completeChatCompletions(config, args)),
     describeError: anthropic ? describeAnthropicError : describeHTTPError,
   };
 }
