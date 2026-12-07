@@ -1,10 +1,12 @@
 # Gera os instaladores do KIRA Agent (Windows, macOS e Linux).
-# Uma tag "agent-v*" (ex.: agent-v1.0.0) publica os instaladores na página de Releases.
+# Uma tag ou release "agent-v*" (ex.: agent-v1.0.0) publica os instaladores na página de Releases.
 name: KIRA Agent - instaladores
 
 on:
   push:
     tags: ["agent-v*"]
+  release:
+    types: [published]
   workflow_dispatch:
 
 permissions:
