@@ -87,8 +87,8 @@ jobs:
           file -L "$(command -v kira-agent)"
           # Abre numa tela virtual: o app tem que continuar rodando (sem travar nem fechar) por 40 s.
           export KIRA_DISABLE_GPU=1
-          xvfb-run -a timeout 40 kira-agent > app.log 2>&1
-          code=$?
+          code=0
+          xvfb-run -a timeout 40 kira-agent > app.log 2>&1 || code=$?
           tail -n 25 app.log || true
           if [ "$code" -eq 124 ]; then
             echo "OK: o KIRA Agent abriu e continuou rodando em $(uname -m)."
