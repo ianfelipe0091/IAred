@@ -1,7 +1,7 @@
 {
   "name": "kira-agent",
   "productName": "KIRA Agent",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "KIRA Agent: os modelos do KIRA como agente no seu computador (depuração, segurança e tarefas agendadas).",
   "homepage": "https://kira-cb0.pages.dev",
   "repository": {
@@ -51,10 +51,18 @@
     },
     "mac": {
       "target": [
-        "dmg"
+        {
+          "target": "dmg",
+          "arch": [
+            "universal"
+          ]
+        }
       ],
       "category": "public.app-category.utilities",
-      "icon": "build/icon.png"
+      "icon": "build/icon.png",
+      "identity": "-",
+      "hardenedRuntime": false,
+      "gatekeeperAssess": false
     },
     "linux": {
       "target": [

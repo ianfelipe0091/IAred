@@ -30,9 +30,9 @@ jobs:
       - run: npm install
       - run: npm test
       - name: Gerar instalador
+        # Mac: assinatura ad-hoc (identity "-" no package.json); sem ela o macOS diz que o app está "danificado".
+        # Windows: sem certificado (o SmartScreen avisa na instalação).
         run: npx electron-builder --publish never
-        env:
-          CSC_IDENTITY_AUTO_DISCOVERY: "false" # sem certificado de assinatura (o sistema avisa na instalação)
       - uses: actions/upload-artifact@v4
         with:
           name: kira-agent-${{ matrix.os }}
@@ -58,6 +58,6 @@ jobs:
           body: |
             Instaladores do KIRA Agent. Baixe o do seu sistema:
             - **Windows:** arquivo `.exe`
-            - **macOS:** arquivo `.dmg` (na primeira vez: clique com o botão direito no app → Abrir)
+            - **macOS:** arquivo `.dmg` (arraste para Aplicativos; na primeira vez, clique com o botão direito no app → Abrir)
             - **Linux:** `.AppImage` (dê permissão de execução) ou `.deb`
           files: dist/*
