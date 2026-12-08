@@ -33,22 +33,22 @@
       <div class="side-head">
         <div class="brand"><img src="logo.svg" alt="" width="26" height="26" /><b>KIRA</b><span class="tag">Agent</span></div>
       </div>
-      <button class="new-chat" id="new-chat" title="Nova conversa (Ctrl+N)"><span data-icon="compose"></span>Nova conversa<kbd>Ctrl N</kbd></button>
-      <label class="search"><span data-icon="search"></span><input id="search" type="search" placeholder="Buscar conversas" /></label>
+      <nav class="side-nav">
+        <button class="nav-item primary" id="new-chat" title="Nova conversa (Ctrl+N)"><span data-icon="compose"></span>Nova conversa<kbd>Ctrl N</kbd></button>
+        <label class="nav-item search"><span data-icon="search"></span><input id="search" type="search" placeholder="Buscar conversas" /><kbd>Ctrl K</kbd></label>
+        <button class="nav-item" data-settings="tasks"><span data-icon="clock"></span>Tarefas agendadas<span class="badge" id="task-count"></span></button>
+        <button class="nav-item" data-settings="perms"><span data-icon="settings"></span>Configurações</button>
+      </nav>
+      <p class="side-label">Recentes</p>
       <nav class="side-list" id="conv-list"></nav>
-      <div class="side-foot">
-        <button class="side-btn" data-settings="tasks"><span data-icon="clock"></span>Tarefas agendadas<span class="badge" id="task-count"></span></button>
-        <button class="side-btn" data-settings="perms"><span data-icon="settings"></span>Configurações</button>
-        <div class="me"><span class="avatar" id="avatar">K</span><span class="me-text"><b id="account-name"></b><small id="account-email"></small></span></div>
-      </div>
+      <button class="me" data-settings="account" title="Conta"><span class="avatar" id="avatar">K</span><span class="me-text"><b id="account-name"></b><small id="account-email"></small></span><span class="me-chev" data-icon="more"></span></button>
     </aside>
 
-    <main class="main">
+    <main class="main" id="main">
       <header class="top">
         <div class="title-wrap"><h2 id="conv-title" title="Clique duas vezes para renomear">Nova conversa</h2><button class="icon-btn small" id="rename-chat" title="Renomear conversa" data-icon="edit"></button></div>
         <div class="top-actions">
-          <button class="chip" id="mode-chip" title="Nível de acesso do agente"></button>
-          <label class="chip select-chip" title="Modelo desta conversa"><span class="model-ic" data-icon="sparkle"></span><select id="model"></select></label>
+          <button class="icon-btn" id="share-chat" title="Copiar a conversa (Markdown)" data-icon="share"></button>
         </div>
       </header>
 
@@ -56,19 +56,26 @@
         <div class="welcome" id="welcome">
           <div class="orb"><span></span></div>
           <h1 id="greeting">Olá</h1>
-          <p class="welcome-sub">O que você quer que eu verifique ou resolva no seu computador?</p>
-          <div class="starters" id="starters"></div>
+          <p class="welcome-sub">O que você quer que eu investigue ou resolva no seu computador?</p>
         </div>
         <div class="messages" id="messages"></div>
       </section>
 
       <div class="dock">
         <form class="composer" id="composer">
-          <textarea id="input" rows="1" placeholder="Pergunte ou peça uma tarefa… (Shift+Enter quebra linha)"></textarea>
-          <button class="send" id="send" type="submit" title="Enviar (Enter)"></button>
+          <textarea id="input" rows="1" placeholder="Peça qualquer coisa à KIRA…"></textarea>
+          <div class="composer-bar">
+            <button type="button" class="cbtn" id="plus" title="Atalhos" data-icon="plus"></button>
+            <button type="button" class="pill" id="mode-chip" title="Nível de acesso do agente"></button>
+            <span class="bar-space"></span>
+            <label class="pill select-pill" title="Modelo desta conversa"><span class="model-ic" data-icon="sparkle"></span><select id="model"></select></label>
+            <button class="send" id="send" type="submit" title="Enviar (Enter)"></button>
+          </div>
         </form>
-        <p class="dock-hint" id="dock-hint"></p>
+        <div class="starters" id="starters"></div>
+        <p class="dock-hint" id="dock-hint">A KIRA age no seu computador. Confira as ações importantes.</p>
       </div>
+      <div class="menu" id="menu" hidden></div>
     </main>
   </div>
 

@@ -14,7 +14,7 @@ const els = {
   app: $("#app"), convList: $("#conv-list"), search: $("#search"), convTitle: $("#conv-title"), model: $("#model"),
   modeChip: $("#mode-chip"), thread: $("#thread"), welcome: $("#welcome"), greeting: $("#greeting"),
   messages: $("#messages"), starters: $("#starters"), composer: $("#composer"), input: $("#input"), send: $("#send"),
-  dockHint: $("#dock-hint"), settings: $("#settings"), modes: $("#modes"), taskList: $("#task-list"), taskCount: $("#task-count"),
+  main: $("#main"), plus: $("#plus"), menu: $("#menu"), settings: $("#settings"), modes: $("#modes"), taskList: $("#task-list"), taskCount: $("#task-count"),
 };
 
 // ---------------- Armazenamento local ----------------
@@ -66,6 +66,7 @@ const state = {
   runs: new Map(), // conversa → { aborted, status }: várias conversas podem rodar ao mesmo tempo
   calls: {}, // id da chamada → { status, pending, risk, open }
   openGroups: new Set(),
+  closedGroups: new Set(),
   filter: "",
 };
 // Instalações antigas tinham permissões por ferramenta; agora o modo decide.
@@ -243,12 +244,8 @@ els.model.addEventListener("change", () => {
 
 function renderMode() {
   const m = MODES[state.mode] || MODES.full;
-  els.modeChip.className = `chip mode-${state.mode}`;
-  els.modeChip.innerHTML = `${icon(m.icon)}<span>${m.label}</span>`;
-  els.dockHint.innerHTML =
-    state.mode === "full"
-      ? `${icon("bolt")} Acesso completo: o agente age no seu computador sem perguntar. <button class="link" data-settings="perms">Alterar</button>`
-      : `${icon(m.icon)} ${m.label}. <button class="link" data-settings="perms">Alterar</button>`;
+  els.modeChip.className = `pill mode-${state.mode}`;
+  els.modeChip.innerHTML = `${icon(m.icon)}<span>${m.label}</span><span class="pill-chev">${icon("chevron")}</span>`;
   els.modes.innerHTML = Object.entries(MODES)
     .map(
       ([key, v]) => `<button class="mode-card ${key === state.mode ? "active" : ""}" data-mode="${key}">
@@ -258,15 +255,63 @@ function renderMode() {
     )
     .join("");
 }
-els.modes.addEventListener("click", (e) => {
-  const b = e.target.closest("[data-mode]");
-  if (!b) return;
-  state.mode = b.dataset.mode;
+function setMode(mode) {
+  state.mode = mode;
   store.set("mode", state.mode);
   renderMode();
   toast(`Modo: ${MODES[state.mode].label}`);
+}
+els.modes.addEventListener("click", (e) => {
+  const b = e.target.closest("[data-mode]");
+  if (b) setMode(b.dataset.mode);
 });
-els.modeChip.addEventListener("click", () => openSettings("perms"));
+
+// Menu flutuante (acima do botão que o abriu), usado pelo nível de acesso e pelos atalhos.
+let menuPick = null;
+function openMenu(anchor, items, onPick) {
+  if (!els.menu.hidden && els.menu.dataset.for === anchor.id) return closeMenu();
+  els.menu.innerHTML = items
+    .map((it) =>
+      it.sep
+        ? `<p class="menu-label">${escapeHtml(it.sep)}</p>`
+        : `<button class="menu-item ${it.active ? "active" : ""}" data-pick="${escapeHtml(it.value)}">
+            <span class="menu-ic">${icon(it.icon)}</span><span class="menu-text"><b>${escapeHtml(it.label)}</b>${it.desc ? `<small>${escapeHtml(it.desc)}</small>` : ""}</span>
+            ${it.active ? `<span class="menu-check">${icon("check")}</span>` : ""}</button>`,
+    )
+    .join("");
+  const r = anchor.getBoundingClientRect();
+  const box = els.main.getBoundingClientRect();
+  els.menu.style.left = `${Math.max(12, Math.min(r.left - box.left, box.width - 340))}px`;
+  els.menu.style.bottom = `${box.bottom - r.top + 8}px`;
+  els.menu.dataset.for = anchor.id;
+  els.menu.hidden = false;
+  menuPick = onPick;
+}
+function closeMenu() {
+  els.menu.hidden = true;
+  els.menu.dataset.for = "";
+  menuPick = null;
+}
+els.menu.addEventListener("click", (e) => {
+  const b = e.target.closest("[data-pick]");
+  if (!b) return;
+  const pick = menuPick;
+  closeMenu();
+  pick?.(b.dataset.pick);
+});
+document.addEventListener("mousedown", (e) => {
+  if (!els.menu.hidden && !els.menu.contains(e.target) && !e.target.closest(`#${els.menu.dataset.for}`)) closeMenu();
+});
+els.modeChip.addEventListener("click", () =>
+  openMenu(
+    els.modeChip,
+    [
+      { sep: "Nível de acesso" },
+      ...Object.entries(MODES).map(([key, v]) => ({ value: key, icon: v.icon, label: v.label, desc: v.desc, active: key === state.mode })),
+    ],
+    setMode,
+  ),
+);
 
 // ---------------- Conversas ----------------
 
@@ -413,11 +458,53 @@ function callDetail(name, args = {}) {
 
 const nearBottom = () => els.thread.scrollHeight - els.thread.scrollTop - els.thread.clientHeight < 160;
 
-// Agrupa as chamadas de ferramenta de um trecho da conversa num bloco "Atividade" que abre e fecha.
+// Frases da linha do tempo: o que cada ferramenta fez (passado) e o resumo do bloco.
+const VERBS = {
+  system_info: "Verificou o sistema",
+  list_processes: "Listou os processos",
+  network_connections: "Verificou as conexões de rede",
+  read_logs: "Leu os logs do sistema",
+  list_directory: "Listou a pasta",
+  read_file: "Leu o arquivo",
+  search_files: "Procurou arquivos",
+  run_command: "Executou",
+  schedule_task: "Agendou a tarefa",
+  list_scheduled_tasks: "Listou as tarefas agendadas",
+  delete_scheduled_task: "Removeu uma tarefa agendada",
+};
+const NOUNS = {
+  read_file: ["leu um arquivo", "leu %n arquivos"],
+  list_directory: ["listou uma pasta", "listou %n pastas"],
+  search_files: ["fez uma busca", "fez %n buscas"],
+  run_command: ["executou um comando", "executou %n comandos"],
+  read_logs: ["leu os logs", "leu os logs %n vezes"],
+  list_processes: ["viu os processos", "viu os processos %n vezes"],
+  network_connections: ["checou a rede", "checou a rede %n vezes"],
+  system_info: ["verificou o sistema", "verificou o sistema %n vezes"],
+  schedule_task: ["agendou uma tarefa", "agendou %n tarefas"],
+};
+const PENDING_VERBS = { run_command: "Quer executar", schedule_task: "Quer agendar", delete_scheduled_task: "Quer remover uma tarefa agendada" };
+const verbOf = (call, status = "done") =>
+  call.invalid ? "Chamada inválida" : (status === "pending" && PENDING_VERBS[call.name]) || (status === "running" && call.name === "run_command" ? "Executando" : VERBS[call.name] || toolLabel(call.name));
+function summarize(calls) {
+  const counts = new Map();
+  for (const c of calls) counts.set(c.name, (counts.get(c.name) || 0) + 1);
+  const parts = [...counts].map(([name, n]) => {
+    const [one, many] = NOUNS[name] || ["usou uma ferramenta", "usou %n ferramentas"];
+    return n === 1 ? one : many.replace("%n", n);
+  });
+  const text = parts.length > 1 ? `${parts.slice(0, -1).join(", ")} e ${parts[parts.length - 1]}` : parts[0] || "";
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+// Monta a conversa: mensagens do usuário em balões, e cada trecho de trabalho do agente numa linha
+// do tempo compacta (raciocínio, notas e ações), que abre e fecha.
 function renderThread(forceScroll = false) {
   const conv = current();
   const stick = forceScroll || nearBottom();
-  els.welcome.hidden = Boolean(conv?.messages.length);
+  const blank = !conv?.messages.length;
+  els.welcome.hidden = !blank;
+  els.main.classList.toggle("blank", blank);
   if (!conv) {
     els.messages.innerHTML = "";
     return;
@@ -426,6 +513,12 @@ function renderThread(forceScroll = false) {
   const run = runOf(conv.id);
   const html = [];
   let group = null;
+  let signed = false; // a assinatura "KIRA" aparece uma vez por resposta
+  const sign = () => {
+    if (signed) return "";
+    signed = true;
+    return `<div class="who"><span class="who-orb ${run ? "busy" : ""}"></span>KIRA</div>`;
+  };
   const flush = () => {
     if (group) html.push(activity(group, conv, results));
     group = null;
@@ -433,67 +526,84 @@ function renderThread(forceScroll = false) {
   conv.messages.forEach((m, i) => {
     if (m.role === "user") {
       flush();
+      signed = false;
       html.push(`<div class="msg user"><div class="bubble">${escapeHtml(m.content)}</div></div>`);
     } else if (m.role === "assistant") {
       const hasCalls = m.tool_calls?.length;
-      if (m.content?.trim()) {
-        if (hasCalls) {
-          group ||= { id: `g${i}`, calls: [], notes: [] };
-          group.notes.push(m.content);
-        } else {
+      const text = stripToolMarkup(m.content);
+      if (hasCalls || m.thinking?.trim()) {
+        if (!group) html.push(sign());
+        group ||= { id: `g${i}`, calls: [], items: [] };
+        if (m.thinking?.trim()) group.items.push({ type: "think", text: m.thinking, id: `t${i}` });
+      }
+      if (text) {
+        if (hasCalls) group.items.push({ type: "note", text });
+        else {
           flush();
-          html.push(answer(m.content, i));
+          html.push(sign() + answer(text, i, m));
         }
       }
       if (hasCalls) {
-        group ||= { id: `g${i}`, calls: [], notes: [] };
         group.calls.push(...m.tool_calls);
+        group.items.push(...m.tool_calls.map((call) => ({ type: "call", call })));
       }
     } else if (m.role === "note") {
       flush();
-      html.push(`<div class="note ${m.kind || ""}">${m.kind === "error" ? icon("warn") : ""}<span>${escapeHtml(m.content)}</span></div>`);
+      html.push(`<div class="note ${m.kind || ""}">${m.kind === "error" ? icon("warn") : icon("note")}<span>${escapeHtml(m.content)}</span></div>`);
     }
   });
   flush();
   const awaiting = Object.values(state.calls).some((x) => x.pending && x.conv === conv.id);
-  if (run && !run.aborted && !awaiting) html.push(`<div class="msg assistant"><div class="avatar-orb"></div><div class="typing"><span></span><span></span><span></span><em>${escapeHtml(run.status || "Pensando")}</em></div></div>`);
+  if (run && !run.aborted && !awaiting) {
+    html.push(`${sign()}<div class="typing"><span class="typing-orb"></span><em>${escapeHtml(run.status || "Pensando")}</em></div>`);
+  }
   els.messages.innerHTML = html.join("");
   if (stick) els.thread.scrollTop = els.thread.scrollHeight;
 }
 
-function answer(text, i) {
-  text = stripToolMarkup(text);
-  return `<div class="msg assistant"><div class="avatar-orb"></div><div class="answer">
+function answer(text, i, m) {
+  const fb = m.feedback;
+  return `<div class="msg assistant"><div class="answer">
     <div class="prose">${renderMarkdown(text)}</div>
-    <div class="msg-actions"><button class="mini" data-copy-msg="${i}" title="Copiar resposta">${icon("copy")}<span>Copiar</span></button></div></div></div>`;
+    <div class="msg-actions">
+      <button class="mini" data-copy-msg="${i}" title="Copiar resposta">${icon("copy")}</button>
+      <button class="mini ${fb === "up" ? "on" : ""}" data-fb="up" data-i="${i}" title="Boa resposta">${icon("thumbUp")}</button>
+      <button class="mini ${fb === "down" ? "on" : ""}" data-fb="down" data-i="${i}" title="Resposta ruim">${icon("thumbDown")}</button>
+      <button class="mini" data-share title="Copiar a conversa (Markdown)">${icon("share")}</button>
+    </div></div></div>`;
 }
 
 function activity(group, conv, results) {
   const pending = group.calls.some((c) => state.calls[c.id]?.pending);
-  const running = group.calls.some((c) => !results.has(c.id) && !state.calls[c.id]?.pending) && runOf(conv.id);
-  const open = pending || state.openGroups.has(group.id);
-  const done = group.calls.filter((c) => results.has(c.id)).length;
+  const live = Boolean(runOf(conv.id)) && group.calls.some((c) => !results.has(c.id));
+  // Aberto enquanto trabalha (a menos que o usuário feche); depois fica resumido numa linha.
+  const open = pending || (live && !state.closedGroups.has(group.id)) || state.openGroups.has(group.id);
   const failed = group.calls.filter((c) => results.get(c.id)?.is_error).length;
-  const title = pending
-    ? "Aguardando sua aprovação"
-    : running
-      ? `Trabalhando… ${done}/${group.calls.length} ${group.calls.length === 1 ? "ação" : "ações"}`
-      : `${group.calls.length} ${group.calls.length === 1 ? "ação" : "ações"} no computador${failed ? ` · ${failed} não ${failed === 1 ? "concluída" : "concluídas"}` : ""}`;
-  const rows = group.calls.map((c) => step(c, results.get(c.id))).join("");
-  const notes = group.notes.map((n) => stripToolMarkup(n)).filter(Boolean).map((n) => `<div class="act-note">${renderMarkdown(n)}</div>`).join("");
-  return `<div class="msg assistant"><div class="avatar-orb ${running || pending ? "busy" : ""}"></div>
-    <div class="activity ${open ? "open" : ""} ${pending ? "attention" : ""}">
+  const summary = group.calls.length ? summarize(group.calls) : "Raciocínio";
+  const title = pending ? "Aguardando sua aprovação" : summary;
+  const meta = pending ? "" : live ? '<i class="spin"></i>' : failed ? `<span class="act-meta err">${failed} com erro</span>` : "";
+  const rows = group.items
+    .map((it) => (it.type === "call" ? step(it.call, results.get(it.call.id)) : it.type === "think" ? thought(it) : `<div class="tl-row note-row"><span class="tl-ic">${icon("note")}</span><div class="tl-main act-note">${renderMarkdown(it.text)}</div></div>`))
+    .join("");
+  return `<div class="activity ${open ? "open" : ""} ${pending ? "attention" : ""}">
       <button class="act-head" data-group="${group.id}">
-        <span class="act-ic">${pending ? icon("hand") : running ? '<i class="spin"></i>' : icon("check")}</span>
-        <span class="act-title">${title}</span>
+        <span class="act-ic">${pending ? icon("hand") : icon("sparkle")}</span>
+        <span class="act-title">${escapeHtml(title)}</span>${meta}
         <span class="act-chev">${icon("chevron")}</span></button>
-      <div class="act-body">${notes}${rows}</div></div></div>`;
+      <div class="act-body">${rows}</div></div>`;
+}
+
+function thought(it) {
+  const open = state.openGroups.has(it.id);
+  return `<div class="tl-row think ${open ? "open" : ""}"><span class="tl-ic">${icon("brain")}</span>
+    <div class="tl-main"><button class="tl-line" data-think="${it.id}"><span class="tl-verb">Raciocínio</span><span class="tl-chev">${icon("chevron")}</span></button>
+    <div class="think-text">${escapeHtml(it.text.trim())}</div></div></div>`;
 }
 
 function step(call, result) {
   const ui = state.calls[call.id] || {};
   const status = result ? (result.is_error ? (ui.denied ? "denied" : "error") : "done") : ui.pending ? "pending" : "running";
-  const statusIcon = { done: icon("check"), error: icon("x"), denied: icon("x"), pending: icon("hand"), running: '<i class="spin"></i>' }[status];
+  const statusIcon = { done: "", error: icon("x"), denied: icon("x"), pending: icon("hand"), running: '<i class="spin"></i>' }[status];
   const detail = callDetail(call.name, call.arguments);
   const approve = ui.pending
     ? `<div class="approve ${ui.risk === "catastrophic" ? "danger" : ""}">
@@ -502,23 +612,48 @@ function step(call, result) {
         <button class="btn ghost small" data-deny="${call.id}">Negar</button></div></div>`
     : "";
   const output = result
-    ? `<details class="out" ${ui.open ? "open" : ""} data-out="${call.id}"><summary>${status === "denied" ? "Negada" : "Ver resultado"}</summary>
+    ? `<details class="out" ${ui.open ? "open" : ""} data-out="${call.id}"><summary>${status === "denied" ? "Negada" : status === "error" ? "Ver erro" : "Ver resultado"}</summary>
         <div class="out-wrap"><button class="mini copy-out" data-copy-out="${call.id}" title="Copiar">${icon("copy")}</button><pre>${escapeHtml(result.content)}</pre></div></details>`
     : "";
-  return `<div class="step ${status}">
-      <span class="step-ic">${icon(call.name)}</span>
-      <div class="step-main"><div class="step-top"><b>${escapeHtml(toolLabel(call.name))}</b><span class="step-status">${statusIcon}</span></div>
-        ${detail ? `<code class="step-detail">${escapeHtml(detail)}</code>` : ""}${approve}${output}</div></div>`;
+  return `<div class="tl-row step ${status}">
+      <span class="tl-ic">${icon(call.name)}</span>
+      <div class="tl-main"><div class="tl-line"><span class="tl-verb">${escapeHtml(verbOf(call, status))}</span>${detail ? `<code class="tl-arg" title="${escapeHtml(detail)}">${escapeHtml(detail)}</code>` : ""}<span class="step-status">${statusIcon}</span></div>
+        ${approve}${output}</div></div>`;
 }
 
 els.messages.addEventListener("click", async (e) => {
   const head = e.target.closest("[data-group]");
   if (head) {
     const id = head.dataset.group;
-    state.openGroups.has(id) ? state.openGroups.delete(id) : state.openGroups.add(id);
-    head.parentElement.classList.toggle("open");
+    const wasOpen = head.parentElement.classList.toggle("open") === false;
+    if (wasOpen) {
+      state.openGroups.delete(id);
+      state.closedGroups.add(id);
+    } else {
+      state.openGroups.add(id);
+      state.closedGroups.delete(id);
+    }
     return;
   }
+  const think = e.target.closest("[data-think]");
+  if (think) {
+    const id = think.dataset.think;
+    state.openGroups.has(id) ? state.openGroups.delete(id) : state.openGroups.add(id);
+    think.closest(".think").classList.toggle("open");
+    return;
+  }
+  const fb = e.target.closest("[data-fb]");
+  if (fb) {
+    const m = current()?.messages[Number(fb.dataset.i)];
+    if (m) {
+      m.feedback = m.feedback === fb.dataset.fb ? undefined : fb.dataset.fb;
+      saveConvs();
+      renderThread();
+      if (m.feedback) toast(m.feedback === "up" ? "Obrigado! Feedback registrado." : "Anotado. Tente reformular ou trocar o modelo.");
+    }
+    return;
+  }
+  if (e.target.closest("[data-share]")) return shareConv(e.target.closest("[data-share]"));
   const a = e.target.closest("[data-approve]");
   const d = e.target.closest("[data-deny]");
   const id = a?.dataset.approve || d?.dataset.deny;
@@ -639,7 +774,7 @@ async function runAgent(conv, { scheduled = false, model } = {}) {
       touch();
       const res = await api("/api/agent/step", {
         model: model || modelOf(conv),
-        messages: conv.messages.filter((m) => m.role !== "note"),
+        messages: conv.messages.filter((m) => m.role !== "note").map(({ thinking, feedback, ...m }) => m),
         tools: state.info.tools,
         system: { platform: state.info.platform, release: state.info.release, arch: state.info.arch, shell: state.info.shell },
         timezone: TZ,
@@ -651,7 +786,8 @@ async function runAgent(conv, { scheduled = false, model } = {}) {
       // Ids repetidos entre passos (alguns provedores reiniciam em "call_0") ganham um id novo.
       const known = new Set(conv.messages.flatMap((m) => (m.tool_calls || []).map((c) => c.id)));
       const calls = (res.tool_calls || []).map((c) => (known.has(c.id) && !res.raw ? { ...c, id: `${c.id}_${uid()}` } : c));
-      conv.messages.push({ role: "assistant", content: stripToolMarkup(res.content), tool_calls: calls, raw: res.raw });
+      const thinking = stripToolMarkup(res.thinking).slice(0, 20000);
+      conv.messages.push({ role: "assistant", content: stripToolMarkup(res.content), tool_calls: calls, raw: res.raw, ...(thinking ? { thinking } : {}) });
       if (!calls.length) break;
       let fresh = 0;
       for (const call of calls) {
@@ -758,6 +894,8 @@ document.addEventListener("keydown", (e) => {
   } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
     e.preventDefault();
     els.search.focus();
+  } else if (e.key === "Escape" && !els.menu.hidden) {
+    closeMenu();
   } else if (e.key === "Escape" && state.currentId && runOf(state.currentId) && !els.settings.open) {
     stopRun(state.currentId);
   }
@@ -770,12 +908,39 @@ const STARTERS = [
   { icon: "clock", title: "Agendar verificação", text: "Toda segunda às 9h, faça uma checagem de segurança e me mande um resumo." },
 ];
 els.starters.innerHTML = STARTERS.map(
-  (s, i) => `<button class="starter" data-s="${i}" style="--i:${i}"><span class="starter-ic">${icon(s.icon)}</span><b>${s.title}</b><small>${escapeHtml(s.text)}</small></button>`,
+  (s, i) => `<button class="starter" data-s="${i}" style="--i:${i}" title="${escapeHtml(s.text)}"><span class="starter-ic">${icon(s.icon)}</span>${s.title}</button>`,
 ).join("");
 els.starters.addEventListener("click", (e) => {
   const b = e.target.closest("[data-s]");
   if (b) sendMessage(STARTERS[Number(b.dataset.s)].text);
 });
+// "+": atalhos que preenchem o campo (para completar antes de enviar).
+els.plus.addEventListener("click", () =>
+  openMenu(els.plus, [{ sep: "Atalhos" }, ...STARTERS.map((s, i) => ({ value: String(i), icon: s.icon, label: s.title, desc: s.text }))], (v) => {
+    els.input.value = STARTERS[Number(v)].text;
+    autosize();
+    els.input.focus();
+  }),
+);
+
+// Copia a conversa inteira em Markdown (para colar num relatório, ticket ou chat).
+async function shareConv(btn) {
+  const conv = current();
+  if (!conv) return;
+  const lines = [`# ${conv.title}`, ""];
+  for (const m of conv.messages) {
+    if (m.role === "user") lines.push(`**Você:** ${m.content}`, "");
+    else if (m.role === "assistant") {
+      const text = stripToolMarkup(m.content);
+      if (text) lines.push(m.tool_calls?.length ? `> ${text.replace(/\n/g, "\n> ")}` : `**KIRA:**\n\n${text}`, "");
+      for (const c of m.tool_calls || []) lines.push(`- ${verbOf(c)}${callDetail(c.name, c.arguments) ? ` \`${callDetail(c.name, c.arguments)}\`` : ""}`);
+      if (m.tool_calls?.length) lines.push("");
+    }
+  }
+  await copy(lines.join("\n").trim() + "\n", btn || $("#share-chat"));
+  toast("Conversa copiada em Markdown.");
+}
+$("#share-chat").addEventListener("click", (e) => shareConv(e.currentTarget));
 
 // ---------------- Configurações (permissões, tarefas, conta) ----------------
 
