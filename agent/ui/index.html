@@ -32,8 +32,8 @@
     <aside class="side">
       <div class="side-head">
         <div class="brand"><img src="logo.svg" alt="" width="26" height="26" /><b>KIRA</b><span class="tag">Agent</span></div>
-        <button class="icon-btn" id="new-chat" title="Nova conversa (Ctrl+N)" data-icon="compose"></button>
       </div>
+      <button class="new-chat" id="new-chat" title="Nova conversa (Ctrl+N)"><span data-icon="compose"></span>Nova conversa<kbd>Ctrl N</kbd></button>
       <label class="search"><span data-icon="search"></span><input id="search" type="search" placeholder="Buscar conversas" /></label>
       <nav class="side-list" id="conv-list"></nav>
       <div class="side-foot">
@@ -45,10 +45,10 @@
 
     <main class="main">
       <header class="top">
-        <h2 id="conv-title" title="Clique duas vezes para renomear">Nova conversa</h2>
+        <div class="title-wrap"><h2 id="conv-title" title="Clique duas vezes para renomear">Nova conversa</h2><button class="icon-btn small" id="rename-chat" title="Renomear conversa" data-icon="edit"></button></div>
         <div class="top-actions">
           <button class="chip" id="mode-chip" title="Nível de acesso do agente"></button>
-          <label class="chip select-chip" title="Modelo de IA"><span class="model-ic" data-icon="sparkle"></span><select id="model"></select></label>
+          <label class="chip select-chip" title="Modelo desta conversa"><span class="model-ic" data-icon="sparkle"></span><select id="model"></select></label>
         </div>
       </header>
 

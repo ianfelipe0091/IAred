@@ -95,10 +95,23 @@ code { font-family: var(--mono); font-size: .9em; padding: 1px 6px; border-radiu
 .conv-open span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .conv.active .conv-open, .conv:hover .conv-open { color: var(--text); }
 .conv-ic svg { width: 14px; height: 14px; color: var(--muted); }
-.conv-del { position: absolute; right: 4px; display: none; place-items: center; width: 28px; height: 28px; border-radius: 8px; color: var(--muted); background: inherit; }
-.conv-del svg { width: 15px; height: 15px; }
-.conv:hover .conv-del { display: grid; }
-.conv-del:hover { color: var(--danger); }
+.conv-actions { position: absolute; right: 4px; display: none; gap: 2px; padding-left: 10px; background: inherit; border-radius: 8px; }
+.conv:hover .conv-actions { display: flex; }
+.conv-act { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 8px; color: var(--muted); }
+.conv-act svg { width: 15px; height: 15px; }
+.conv-act:hover { color: var(--text); background: var(--surface-3); }
+.conv-act.del:hover { color: var(--danger); }
+.rename-input { flex: 1; min-width: 0; height: 30px; margin: 4px 6px; padding: 0 8px; border-radius: 8px; border: 1px solid var(--a2); outline: none; background: var(--bg); font-size: 13.5px; box-shadow: 0 0 0 3px color-mix(in srgb, var(--a2) 16%, transparent); }
+.top .rename-input { flex: none; width: min(420px, 50vw); margin: 0; font-size: 15px; font-weight: 550; }
+.new-chat { display: flex; align-items: center; gap: 10px; margin: 0 2px; height: 40px; padding: 0 12px; border-radius: 12px; border: 1px solid var(--border-2); background: var(--surface); font-size: 14px; font-weight: 550; transition: background .15s, border-color .15s; }
+.new-chat:hover { background: var(--surface-2); border-color: color-mix(in srgb, var(--a2) 40%, var(--border-2)); }
+.new-chat svg { width: 17px; height: 17px; color: var(--a2); }
+.new-chat kbd { margin-left: auto; padding: 1px 6px; border-radius: 6px; border: 1px solid var(--border-2); font: 11px var(--font); color: var(--muted); }
+.title-wrap { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.title-wrap .icon-btn { opacity: 0; transition: opacity .15s; }
+.top:hover .title-wrap .icon-btn, .title-wrap .icon-btn:focus { opacity: 1; }
+.icon-btn.small { width: 28px; height: 28px; }
+.icon-btn.small svg { width: 15px; height: 15px; }
 .dot { flex: none; width: 8px; height: 8px; border-radius: 50%; }
 .dot.live { background: var(--a2); box-shadow: 0 0 10px var(--a2); animation: blink 1s ease-in-out infinite; }
 .dot.wait { background: var(--warn); box-shadow: 0 0 10px var(--warn); animation: blink 1.4s ease-in-out infinite; }

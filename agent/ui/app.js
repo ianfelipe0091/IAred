@@ -211,13 +211,35 @@ async function loadModels() {
   } catch {
     state.models = [];
   }
-  const chosen = store.get("model", "");
   els.model.innerHTML = state.models.length
     ? state.models.map((m) => `<option value="${escapeHtml(m.id)}">${escapeHtml(m.label)}</option>`).join("")
     : `<option value="">Sem modelos</option>`;
-  if (state.models.some((m) => m.id === chosen)) els.model.value = chosen;
+  showModel();
 }
-els.model.addEventListener("change", () => store.set("model", els.model.value));
+
+// Cada conversa tem o próprio modelo. Conversas novas começam com o último modelo escolhido.
+const hasModel = (id) => state.models.some((m) => m.id === id);
+const defaultModel = () => {
+  const last = store.get("model", "");
+  return hasModel(last) ? last : state.models[0]?.id || "";
+};
+const modelOf = (conv) => (conv && hasModel(conv.model) ? conv.model : defaultModel());
+
+function showModel() {
+  const id = modelOf(current());
+  if (id) els.model.value = id;
+}
+
+els.model.addEventListener("change", () => {
+  const conv = current();
+  store.set("model", els.model.value); // vira o padrão das próximas conversas novas
+  if (conv) {
+    conv.model = els.model.value;
+    saveConvs();
+    const label = state.models.find((m) => m.id === conv.model)?.label;
+    toast(`Esta conversa agora usa ${label}.`);
+  }
+});
 
 function renderMode() {
   const m = MODES[state.mode] || MODES.full;
@@ -276,7 +298,9 @@ function renderConvList() {
         <button class="conv-open" data-open="${c.id}" title="${escapeHtml(c.title)}">
           ${run ? `<i class="dot ${waiting ? "wait" : "live"}"></i>` : c.scheduled ? `<span class="conv-ic">${icon("clock")}</span>` : ""}
           <span>${escapeHtml(c.title)}</span></button>
-        <button class="conv-del" data-del="${c.id}" title="Apagar">${icon("trash")}</button></div>`;
+        <span class="conv-actions">
+          <button class="conv-act" data-rename="${c.id}" title="Renomear">${icon("edit")}</button>
+          <button class="conv-act del" data-del="${c.id}" title="Apagar">${icon("trash")}</button></span></div>`;
     })
     .join("");
 }
@@ -289,7 +313,11 @@ els.search.addEventListener("input", () => {
 els.convList.addEventListener("click", (e) => {
   const open = e.target.closest("[data-open]");
   const del = e.target.closest("[data-del]");
-  if (del) {
+  const ren = e.target.closest("[data-rename]");
+  if (ren) {
+    const row = ren.closest(".conv");
+    renameInline(row.querySelector(".conv-open span"), ren.dataset.rename);
+  } else if (del) {
     const c = state.convs.find((x) => x.id === del.dataset.del);
     if (!c || !confirm(`Apagar "${c.title}"?`)) return;
     stopRun(c.id);
@@ -309,6 +337,7 @@ function greet() {
 function newConv() {
   state.currentId = null;
   els.convTitle.textContent = "Nova conversa";
+  showModel();
   greet();
   renderThread();
   renderConvList();
@@ -320,21 +349,53 @@ $("#new-chat").addEventListener("click", newConv);
 function openConv(id) {
   state.currentId = id;
   els.convTitle.textContent = current()?.title || "Conversa";
+  showModel();
   renderThread(true);
   renderConvList();
   updateComposer();
   els.input.focus();
 }
 
+// Renomear direto no lugar: Enter salva, Esc cancela, clicar fora salva.
+function renameInline(el, id) {
+  const conv = state.convs.find((c) => c.id === id);
+  if (!conv || !el) return;
+  const input = document.createElement("input");
+  input.className = "rename-input";
+  input.value = conv.title;
+  input.maxLength = 80;
+  el.hidden = true;
+  el.after(input);
+  input.focus();
+  input.select();
+  let done = false;
+  const finish = (save) => {
+    if (done) return;
+    done = true;
+    const t = input.value.replace(/\s+/g, " ").trim();
+    if (save && t) {
+      conv.title = t;
+      saveConvs();
+    }
+    input.remove();
+    el.hidden = false;
+    if (state.currentId === id) els.convTitle.textContent = conv.title;
+    renderConvList();
+  };
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") finish(true);
+    if (e.key === "Escape") finish(false);
+    e.stopPropagation();
+  });
+  input.addEventListener("blur", () => finish(true));
+  input.addEventListener("click", (e) => e.stopPropagation());
+}
+
+$("#rename-chat").addEventListener("click", () => {
+  if (current()) renameInline(els.convTitle, current().id);
+});
 els.convTitle.addEventListener("dblclick", () => {
-  const c = current();
-  if (!c) return;
-  const t = prompt("Nome da conversa:", c.title)?.trim();
-  if (!t) return;
-  c.title = t.slice(0, 80);
-  els.convTitle.textContent = c.title;
-  saveConvs();
-  renderConvList();
+  if (current()) renameInline(els.convTitle, current().id);
 });
 
 // ---------------- Renderização da conversa ----------------
@@ -556,7 +617,7 @@ async function runAgent(conv, { scheduled = false, model } = {}) {
       run.status = step ? "Analisando os resultados" : "Pensando";
       touch();
       const res = await api("/api/agent/step", {
-        model: model || els.model.value,
+        model: model || modelOf(conv),
         messages: conv.messages.filter((m) => m.role !== "note"),
         tools: state.info.tools,
         system: { platform: state.info.platform, release: state.info.release, arch: state.info.arch, shell: state.info.shell },
@@ -603,7 +664,7 @@ async function sendMessage(text) {
   let conv = current();
   if (conv && runOf(conv.id)) return;
   if (!conv) {
-    conv = { id: uid(), title: text.replace(/\s+/g, " ").slice(0, 60), messages: [], createdAt: Date.now(), updatedAt: Date.now() };
+    conv = { id: uid(), title: text.replace(/\s+/g, " ").slice(0, 60), model: els.model.value, messages: [], createdAt: Date.now(), updatedAt: Date.now() };
     state.convs.unshift(conv);
     state.currentId = conv.id;
     els.convTitle.textContent = conv.title;
@@ -721,7 +782,7 @@ window.kira.schedules.onRun(async (task) => {
   };
   state.convs.unshift(conv);
   renderConvList();
-  const summary = await runAgent(conv, { scheduled: true, model: task.model || els.model.value });
+  const summary = await runAgent(conv, { scheduled: true, model: hasModel(task.model) ? task.model : defaultModel() });
   window.kira.schedules.done(task.id, summary.replace(/[#*`>_-]/g, "").replace(/\s+/g, " ").trim().slice(0, 300));
 });
 window.kira.schedules.onChanged(renderTasks);
@@ -739,6 +800,7 @@ function renderAccount() {
 }
 
 async function enterApp() {
+  if (state.info.platform === "darwin") document.querySelectorAll("kbd").forEach((k) => (k.textContent = k.textContent.replace("Ctrl ", "⌘")));
   els.auth.hidden = true;
   els.app.hidden = false;
   renderAccount();
