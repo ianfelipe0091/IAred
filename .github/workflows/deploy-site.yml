@@ -20,6 +20,8 @@ jobs:
         with:
           node-version: 22
       - run: npm ci
+      - name: Testes
+        run: npm test
       - name: Publicar
         if: env.CLOUDFLARE_API_TOKEN != ''
         run: npm run deploy

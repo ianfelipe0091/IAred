@@ -7,7 +7,8 @@
   "scripts": {
     "build": "node build.mjs",
     "dev": "node build.mjs && wrangler pages dev",
-    "deploy": "node build.mjs && wrangler pages deploy --branch main"
+    "deploy": "node build.mjs && wrangler pages deploy --branch main",
+    "test": "node --test test/*.test.mjs"
   },
   "license": "MIT",
   "dependencies": {

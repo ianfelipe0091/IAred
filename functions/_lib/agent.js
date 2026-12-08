@@ -9,6 +9,14 @@
 
 import Anthropic from "@anthropic-ai/sdk";
 import { ProviderError, providerError } from "./providers.js";
+import {
+  extractTextToolCalls,
+  hasToolMarkup,
+  logToolDiagnostics,
+  normalizeToolCalls,
+  readChatCompletion,
+  toOpenAIMessages,
+} from "./toolcalls.js";
 
 export const AGENT_INTRO = `# Modo agente (KIRA Agent)
 Você está rodando como agente no computador do próprio usuário, por meio do app KIRA Agent. Você pode usar as ferramentas disponíveis para investigar e resolver o que ele pedir: depurar problemas, analisar desempenho e segurança, ler logs, rodar comandos e agendar verificações.
@@ -59,31 +67,51 @@ export function sanitizeAgentMessages(input) {
 
 // ---------- Formato da OpenAI (Chat Completions) ----------
 
+// Lê a resposta do modelo e converte qualquer forma de chamada de ferramenta (nativa, DSML do
+// DeepSeek escrito no texto, formato antigo do DeepSeek, Hermes) para o formato estruturado do KIRA.
+export function interpretCompletion(parsed, tools) {
+  const native = parsed.toolCalls.map((c) => ({ ...c, format: "native" }));
+  const fromContent = extractTextToolCalls(parsed.content);
+  const fromReasoning = extractTextToolCalls(parsed.reasoning);
+  // Chamadas no raciocínio só valem se a resposta não trouxe nenhuma (alguns provedores jogam a
+  // saída toda no campo de raciocínio quando o modelo não fecha o bloco de pensamento).
+  let raw = [...native, ...fromContent.calls];
+  const usedReasoning = !raw.length && fromReasoning.calls.length > 0;
+  if (usedReasoning) raw = fromReasoning.calls;
+  // Chamada cortada no meio (limite de tamanho): volta como inválida para o modelo repetir inteira.
+  const incomplete = [...fromContent.incomplete, ...(usedReasoning || !raw.length ? fromReasoning.incomplete : [])];
+  const badJson = [...fromContent.badJson, ...fromReasoning.badJson];
+  if (!raw.length) {
+    for (const name of incomplete) raw.push({ name, arguments: {}, format: "incomplete" });
+    for (const name of badJson) raw.push({ name, arguments: "{", format: "bad-json" });
+  }
+  const { calls, dropped } = normalizeToolCalls(raw, tools);
+  for (const c of calls) {
+    const src = raw.find((r) => r.name === c.name);
+    if (src?.format === "incomplete") c.invalid = "a chamada veio cortada (a resposta foi interrompida). Repita a chamada completa.";
+  }
+  const diagnostics = {
+    streamed: parsed.streamed,
+    finish: parsed.finish,
+    native: native.length,
+    recovered: raw.length - native.length,
+    formats: [...new Set(raw.map((r) => r.format))],
+    fromReasoning: usedReasoning,
+    incomplete,
+    badJson,
+    dropped,
+    invalid: calls.filter((c) => c.invalid).map((c) => c.name),
+    markupInText: hasToolMarkup(parsed.content) || hasToolMarkup(parsed.reasoning),
+  };
+  return { content: fromContent.content, thinking: fromReasoning.content, tool_calls: calls, diagnostics };
+}
+
 export async function completeChatCompletions(config, { system, messages, tools, signal }) {
   const body = {
     model: config.model,
-    messages: [
-      { role: "system", content: system },
-      ...messages.map((m) => {
-        if (m.role === "assistant") {
-          return {
-            role: "assistant",
-            content: m.content || null,
-            ...(m.tool_calls?.length
-              ? {
-                  tool_calls: m.tool_calls.map((c) => ({
-                    id: c.id,
-                    type: "function",
-                    function: { name: c.name, arguments: JSON.stringify(c.arguments) },
-                  })),
-                }
-              : {}),
-          };
-        }
-        if (m.role === "tool") return { role: "tool", tool_call_id: m.tool_call_id, content: m.content };
-        return { role: "user", content: m.content };
-      }),
-    ],
+    stream: false,
+    // Pares sequenciais (uma chamada por vez): alguns provedores descartam resultados seguidos.
+    messages: [{ role: "system", content: system }, ...toOpenAIMessages(messages)],
     ...(tools.length
       ? { tools: tools.map((t) => ({ type: "function", function: { name: t.name, description: t.description, parameters: t.parameters } })) }
       : {}),
@@ -95,30 +123,23 @@ export async function completeChatCompletions(config, { system, messages, tools,
     signal,
   });
   if (!res.ok) throw await providerError(res);
-  const data = await res.json();
-  const msg = data?.choices?.[0]?.message;
-  if (!msg) throw new ProviderError(res.status, "O provedor devolveu uma resposta vazia.");
-  const tool_calls = (msg.tool_calls || []).map((c, i) => ({
-    id: c.id || `call_${Date.now()}_${i}`,
-    name: c.function?.name || "",
-    arguments: parseArgs(c.function?.arguments),
-  }));
-  return {
-    content: typeof msg.content === "string" ? msg.content : "",
-    thinking: msg.reasoning_content ?? msg.reasoning ?? "",
-    tool_calls,
-    usage: data.usage ? { input: data.usage.prompt_tokens || 0, output: data.usage.completion_tokens || 0 } : null,
-  };
-}
-
-function parseArgs(text) {
-  if (text && typeof text === "object") return text;
+  let parsed;
   try {
-    const v = JSON.parse(text || "{}");
-    return v && typeof v === "object" ? v : {};
+    // Aceita JSON e também SSE (há provedores que respondem em streaming mesmo com stream:false).
+    parsed = await readChatCompletion(res);
   } catch {
-    return {};
+    throw new ProviderError(res.status, "O provedor devolveu uma resposta que não deu para ler.");
   }
+  if (!parsed) throw new ProviderError(res.status, "O provedor devolveu uma resposta vazia.");
+  const result = interpretCompletion(parsed, tools);
+  logToolDiagnostics({ model: config.model, ...result.diagnostics, calls: result.tool_calls.map((c) => c.name) });
+  if (!result.content && !result.tool_calls.length && parsed.finish === "length") {
+    result.content = "A resposta atingiu o limite de tamanho do modelo.";
+  }
+  return {
+    ...result,
+    usage: parsed.usage ? { input: parsed.usage.prompt_tokens || 0, output: parsed.usage.completion_tokens || 0 } : null,
+  };
 }
 
 // ---------- Anthropic (Claude) ----------
@@ -164,6 +185,11 @@ export async function completeAnthropic(config, { system, messages, tools, signa
     else if (b.type === "thinking") thinking += b.thinking || "";
     else if (b.type === "tool_use") tool_calls.push({ id: b.id, name: b.name, arguments: b.input || {} });
   }
+  // Valida nome e parâmetros também nas chamadas nativas (sem descartar repetidas: a API da
+  // Anthropic exige um resultado para cada bloco tool_use devolvido em `raw`).
+  const checked = normalizeToolCalls(tool_calls, tools, { dedup: false }).calls;
+  checked.forEach((c, i) => (c.id = tool_calls[i].id));
+  tool_calls.splice(0, tool_calls.length, ...checked);
   if (res.stop_reason === "refusal") {
     content ||= "O modelo recusou esta solicitação. Reformule com mais contexto (objetivo, escopo e autorização).";
   }

@@ -462,6 +462,7 @@ function renderThread(forceScroll = false) {
 }
 
 function answer(text, i) {
+  text = stripToolMarkup(text);
   return `<div class="msg assistant"><div class="avatar-orb"></div><div class="answer">
     <div class="prose">${renderMarkdown(text)}</div>
     <div class="msg-actions"><button class="mini" data-copy-msg="${i}" title="Copiar resposta">${icon("copy")}<span>Copiar</span></button></div></div></div>`;
@@ -479,7 +480,7 @@ function activity(group, conv, results) {
       ? `Trabalhando… ${done}/${group.calls.length} ${group.calls.length === 1 ? "ação" : "ações"}`
       : `${group.calls.length} ${group.calls.length === 1 ? "ação" : "ações"} no computador${failed ? ` · ${failed} não ${failed === 1 ? "concluída" : "concluídas"}` : ""}`;
   const rows = group.calls.map((c) => step(c, results.get(c.id))).join("");
-  const notes = group.notes.map((n) => `<div class="act-note">${renderMarkdown(n)}</div>`).join("");
+  const notes = group.notes.map((n) => stripToolMarkup(n)).filter(Boolean).map((n) => `<div class="act-note">${renderMarkdown(n)}</div>`).join("");
   return `<div class="msg assistant"><div class="avatar-orb ${running || pending ? "busy" : ""}"></div>
     <div class="activity ${open ? "open" : ""} ${pending ? "attention" : ""}">
       <button class="act-head" data-group="${group.id}">
@@ -604,8 +605,28 @@ function stopRun(convId) {
   }
 }
 
+// Defesa extra: se algum resto de marcação de ferramenta (DSML do DeepSeek etc.) chegar no texto,
+// não mostra na tela. O servidor já converte essas chamadas; isto só garante que nada cru apareça.
+const MARKUP = [
+  /<\s*[｜|]\s*DSML\s*[｜|]\s*function_calls[\s\S]*?(?:<\s*\/\s*[｜|]\s*DSML\s*[｜|]\s*function_calls\s*>|$)/gi,
+  /<\s*[｜|]\s*DSML\s*[｜|]\s*invoke[\s\S]*?(?:<\s*\/\s*[｜|]\s*DSML\s*[｜|]\s*invoke\s*>|$)/gi,
+  /<\s*\/?\s*[｜|]\s*DSML\s*[｜|][^>]*>/gi,
+  /<[｜|]tool[▁_ ]calls?[▁_ ]begin[｜|]>[\s\S]*?(?:<[｜|]tool[▁_ ]calls?[▁_ ]end[｜|]>|$)/gi,
+  /<[｜|](?:tool[▁_ ][a-z▁_ ]+|end[▁_ ]of[▁_ ]sentence)[｜|]>/gi,
+  /<tool_call>[\s\S]*?(?:<\/tool_call>|$)/gi,
+];
+export const stripToolMarkup = (text) => MARKUP.reduce((t, re) => t.replace(re, ""), String(text || "")).trim();
+
+// Assinatura estável de uma chamada (nome + argumentos com as chaves ordenadas).
+const sortKeys = (v) => (v && typeof v === "object" && !Array.isArray(v) ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, sortKeys(v[k])])) : v);
+const signature = (call) => `${call.name}:${JSON.stringify(sortKeys(call.arguments || {}))}`;
+const MAX_REPEATS = 2; // a mesma chamada idêntica roda no máximo 2 vezes por pedido
+const MAX_IDLE_STEPS = 3; // passos seguidos sem nenhuma ação nova encerram o ciclo
+
 async function runAgent(conv, { scheduled = false, model } = {}) {
   const run = { aborted: false, status: "Pensando" };
+  const repeats = new Map(); // assinatura → vezes executada neste pedido
+  let idle = 0;
   state.runs.set(conv.id, run);
   const touch = () => {
     conv.updatedAt = Date.now();
@@ -625,28 +646,59 @@ async function runAgent(conv, { scheduled = false, model } = {}) {
         scheduled,
       });
       if (run.aborted) break;
-      conv.messages.push({ role: "assistant", content: res.content || "", tool_calls: res.tool_calls || [], raw: res.raw });
-      if (!res.tool_calls?.length) break;
-      for (const call of res.tool_calls) {
+      const d = res.diagnostics;
+      if (d && (d.recovered || d.invalid?.length || d.incomplete?.length || d.dropped?.length || d.markupInText)) console.info("[KIRA toolcalls]", d);
+      // Ids repetidos entre passos (alguns provedores reiniciam em "call_0") ganham um id novo.
+      const known = new Set(conv.messages.flatMap((m) => (m.tool_calls || []).map((c) => c.id)));
+      const calls = (res.tool_calls || []).map((c) => (known.has(c.id) && !res.raw ? { ...c, id: `${c.id}_${uid()}` } : c));
+      conv.messages.push({ role: "assistant", content: stripToolMarkup(res.content), tool_calls: calls, raw: res.raw });
+      if (!calls.length) break;
+      let fresh = 0;
+      for (const call of calls) {
         if (run.aborted) break;
         run.status = toolLabel(call.name);
         touch();
-        const ok = await approve(conv, call, scheduled);
         let result;
-        if (!ok) {
+        const sig = signature(call);
+        const times = repeats.get(sig) || 0;
+        if (call.invalid) {
+          // Nome ou parâmetros inválidos: não executa nada, devolve o erro para o modelo corrigir.
+          result = { ok: false, output: `Chamada inválida: ${call.invalid}. Corrija a chamada e tente de novo.` };
+          state.calls[call.id] = { conv: conv.id, invalid: true };
+        } else if (times >= MAX_REPEATS) {
           result = {
             ok: false,
-            output: scheduled ? "Ação não permitida em tarefas agendadas (só leitura)." : "O usuário negou esta ação.",
+            output: `Esta mesma chamada (${call.name} com os mesmos parâmetros) já foi executada ${times} vezes neste pedido. Use o resultado anterior ou tente outra abordagem.`,
           };
+          state.calls[call.id] = { conv: conv.id, repeated: true };
         } else {
-          state.calls[call.id] = { conv: conv.id };
-          touch();
-          result = await window.kira.runTool(call.name, call.arguments);
+          fresh++;
+          const ok = await approve(conv, call, scheduled);
+          if (!ok) {
+            result = {
+              ok: false,
+              output: scheduled ? "Ação não permitida em tarefas agendadas (só leitura)." : "O usuário negou esta ação.",
+            };
+          } else {
+            state.calls[call.id] = { conv: conv.id };
+            touch();
+            repeats.set(sig, times + 1);
+            result = await window.kira.runTool(call.name, call.arguments);
+          }
         }
         conv.messages.push({ role: "tool", tool_call_id: call.id, name: call.name, content: result.output, is_error: !result.ok });
       }
+      // Proteção contra laço: o modelo insiste em chamadas inválidas ou repetidas sem avançar.
+      idle = fresh ? 0 : idle + 1;
+      if (idle >= MAX_IDLE_STEPS) {
+        conv.messages.push({ role: "note", kind: "error", content: "O modelo ficou repetindo chamadas sem avançar, então o KIRA parou este pedido. Tente reformular ou escolher outro modelo." });
+        break;
+      }
     }
     if (run.aborted) conv.messages.push({ role: "note", content: "Você interrompeu o agente." });
+    else if (conv.messages[conv.messages.length - 1]?.role === "tool") {
+      conv.messages.push({ role: "note", content: `O agente atingiu o limite de ${MAX_STEPS} passos neste pedido. Mande "continue" para seguir.` });
+    }
   } catch (err) {
     const data = err.data || {};
     const when = data.retryAt ? ` Tente de novo às ${new Date(data.retryAt).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}.` : "";

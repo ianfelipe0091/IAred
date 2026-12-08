@@ -82,6 +82,23 @@ A pasta `agent/` tem o **KIRA Agent**, um app (Electron) para Windows, macOS e L
 - **Tarefas agendadas:** diária, semanal ou por intervalo. Rodam com o app na bandeja, só com ferramentas já liberadas e nunca com comandos que alteram o sistema; o relatório fica no histórico e aparece como notificação.
 - **Segurança do app:** a interface não acessa o Node (contextIsolation e sandbox); as chamadas de rede saem pelo processo principal, só para HTTPS; a CSP bloqueia conexões diretas da página.
 
+### Compatibilidade de *tool calling* (DeepSeek e outros)
+
+Alguns fornecedores não devolvem as chamadas de ferramenta no campo `tool_calls` do padrão OpenAI. O DeepSeek V3.2/V4, por exemplo, às vezes escreve a chamada como texto no formato **DSML** (`<｜DSML｜function_calls><｜DSML｜invoke name="…">…`). A camada `functions/_lib/toolcalls.js` resolve isso no servidor, antes de qualquer coisa chegar ao app:
+
+- **Lê a resposta em JSON ou em streaming (SSE)**, juntando pedaços de texto, de raciocínio e de argumentos picados.
+- **Converte chamadas escritas no texto** para chamadas estruturadas: DSML (com várias chamadas, parâmetros texto ou JSON, caracteres especiais, barra larga `｜` ou `|`), o formato antigo do DeepSeek V3/R1/V3.1 (`<｜tool▁call▁begin｜>…`) e o formato Hermes (`<tool_call>{…}</tool_call>`). Chamadas no campo de raciocínio só valem quando a resposta não trouxe nenhuma.
+- **Valida antes de executar:** a ferramenta precisa existir e os parâmetros precisam bater com o esquema (tipos, obrigatórios, enum, mínimo/máximo; `"25"` vira `25`, parâmetros inventados são ignorados). Chamada inválida ou cortada no meio **não é executada**: o erro volta ao modelo para ele corrigir. As permissões do app continuam valendo para as chamadas recuperadas.
+- **Sem duplicadas e sem laço:** chamadas idênticas na mesma resposta rodam uma vez; no app, a mesma chamada roda no máximo 2 vezes por pedido, e 3 passos seguidos sem nenhuma ação nova encerram o pedido com um aviso (além do teto de 40 passos).
+- **Histórico em pares sequenciais:** um turno com várias chamadas é enviado como assistente → resultado, assistente → resultado. Isso corrige um problema real do Hub Império, que só repassa ao modelo a **última** de várias mensagens `tool` seguidas (o modelo "esquecia" os outros resultados). Ids repetidos entre passos (`call_0`) também são tratados.
+- **Nada cru na tela:** o texto mostrado sai sem marcação, inclusive no chat do site em streaming (filtro que funciona mesmo com a marcação dividida entre pedaços); se o modelo tentar usar ferramenta no chat comum, aparece um aviso. O app ainda faz uma limpeza extra ao renderizar.
+- **Diagnóstico:** cada passo grava no log do Cloudflare uma linha `{"kira":"toolcalls", …}` (chamadas nativas, recuperadas, formatos, inválidas, cortadas, descartadas, se veio em streaming); o app mostra o mesmo resumo no console quando algo foi convertido.
+- O tool calling nativo (OpenAI e Anthropic) continua igual; a validação também se aplica a ele.
+
+Testes: `npm test` na raiz (DSML, formatos antigos, validação, SSE picado, histórico, filtro de streaming e um ciclo com provedor simulado).
+
+**Limitações conhecidas:** o vazamento de DSML no Hub Império é intermitente: em 24 testes reais com o prompt e as ferramentas do KIRA, o provedor devolveu `tool_calls` nativo em todos, então a conversão foi validada com um provedor simulado que imita o formato (e ciclo real completo, com chamadas nativas, na API do Hub). Formatos de texto diferentes dos três acima não são reconhecidos (a marcação some se for parecida, mas a chamada não roda). Se o modelo for cortado no meio de uma chamada, ela não é executada: o modelo é avisado e precisa repeti-la.
+
 Instaladores: a cada tag ou release `agent-v*` (ex.: `agent-v1.1.1`), o GitHub Actions gera os pacotes abaixo e publica em **Releases**. Os dois Linux são compilados em runners nativos (x86_64 e ARM64), têm a arquitetura conferida e são instalados e abertos no próprio workflow antes de publicar.
 
 | Sistema | Arquivo |

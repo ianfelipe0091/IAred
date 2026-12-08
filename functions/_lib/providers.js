@@ -1,6 +1,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { completeAnthropic, completeChatCompletions } from "./agent.js";
 import { loadModels } from "./config.js";
+import { createToolMarkupFilter, extractTextToolCalls, logToolDiagnostics } from "./toolcalls.js";
 
 // Todos os provedores emitem os mesmos eventos para o frontend:
 //   { type: "thinking", text }   trecho do raciocínio
@@ -142,16 +143,27 @@ export async function* streamChatCompletions(config, { system, messages, signal 
     const data = await res.json();
     const message = data?.choices?.[0]?.message || {};
     const reasoning = message.reasoning_content ?? message.reasoning;
-    if (reasoning) yield { type: "thinking", text: reasoning };
-    if (message.content) yield { type: "text", text: message.content };
+    if (reasoning) yield { type: "thinking", text: extractTextToolCalls(reasoning).content };
+    if (message.content) {
+      const clean = extractTextToolCalls(message.content);
+      if (clean.calls.length || clean.incomplete.length) logToolDiagnostics({ where: "chat", model: config.model, leaked: clean.calls.length });
+      if (clean.content) yield { type: "text", text: clean.content };
+      if (clean.calls.length) yield { type: "notice", text: TOOL_NOTICE };
+    }
     return;
   }
   if (!res.body) throw new ProviderError(res.status, "O provedor devolveu uma resposta vazia.");
-  yield* parseChatCompletionsStream(res.body);
+  yield* parseChatCompletionsStream(res.body, config.model);
 }
 
-async function* parseChatCompletionsStream(stream) {
+// O chat comum não executa ferramentas: se o modelo tentar chamar uma, a marcação some da tela.
+const TOOL_NOTICE = "O modelo tentou usar uma ferramenta, o que só funciona no app KIRA Agent.";
+
+async function* parseChatCompletionsStream(stream, model = "") {
   const reader = stream.getReader();
+  // Tira marcação de ferramenta (DSML etc.) do texto mesmo quando chega picada entre pedaços.
+  const textFilter = createToolMarkupFilter();
+  const thinkFilter = createToolMarkupFilter();
   const decoder = new TextDecoder();
   let buffer = "";
   let usage = null;
@@ -185,16 +197,31 @@ async function* parseChatCompletionsStream(stream) {
         if (choice) {
           const delta = choice.delta || {};
           const reasoning = delta.reasoning_content ?? delta.reasoning;
-          if (reasoning) yield { type: "thinking", text: reasoning };
-          if (delta.content) yield { type: "text", text: delta.content };
+          if (reasoning) {
+            const t = thinkFilter.push(reasoning);
+            if (t) yield { type: "thinking", text: t };
+          }
+          if (delta.content) {
+            const t = textFilter.push(delta.content);
+            if (t) yield { type: "text", text: t };
+          }
           if (choice.finish_reason) finish = choice.finish_reason;
         } else if (typeof chunk.response === "string" && chunk.response) {
-          yield { type: "text", text: chunk.response };
+          const t = textFilter.push(chunk.response);
+          if (t) yield { type: "text", text: t };
         }
       }
     }
   } finally {
     reader.releaseLock();
+  }
+  const restThink = thinkFilter.end();
+  if (restThink) yield { type: "thinking", text: restThink };
+  const restText = textFilter.end();
+  if (restText) yield { type: "text", text: restText };
+  if (textFilter.found || thinkFilter.found) {
+    logToolDiagnostics({ where: "chat-stream", model, leaked: true });
+    yield { type: "notice", text: TOOL_NOTICE };
   }
 
   if (finish === "length") {
