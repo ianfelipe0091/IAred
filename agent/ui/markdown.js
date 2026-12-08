@@ -45,7 +45,9 @@ export function renderMarkdown(src) {
       i++;
       const rows = [];
       while (i + 1 < lines.length && /^\s*\|.*\|\s*$/.test(lines[i + 1])) rows.push(cells(lines[++i]));
-      out.push(`<div class="table"><table><thead><tr>${head.map((c) => `<th>${inline(c)}</th>`).join("")}</tr></thead><tbody>${rows.map((r) => `<tr>${r.map((c) => `<td>${inline(c)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`);
+      // Cada célula leva o nome da coluna: em área estreita a linha vira um cartão (ver style.css).
+      const labels = head.map((c) => escapeHtml(c.replace(/[*_`]/g, "").trim()));
+      out.push(`<div class="table"><table${head.length >= 7 ? ' data-stack="wide"' : head.length >= 3 ? " data-stack" : ""}><thead><tr>${head.map((c) => `<th>${inline(c)}</th>`).join("")}</tr></thead><tbody>${rows.map((r) => `<tr>${r.map((c, k) => `<td data-label="${labels[k] || ""}">${inline(c)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`);
       continue;
     }
     const h = /^(#{1,4})\s+(.*)/.exec(line);

@@ -139,7 +139,7 @@ code { font-family: var(--mono); font-size: .9em; padding: 1px 6px; border-radiu
 .main.blank .top-actions, .main.blank .title-wrap { visibility: hidden; }
 
 /* ---------------- Conversa ---------------- */
-.thread { flex: 1; min-height: 0; overflow-y: auto; padding: 18px max(24px, calc((100% - var(--col)) / 2)) 28px; scroll-behavior: smooth; }
+.thread { flex: 1; min-width: 0; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 18px max(24px, calc((100% - var(--col)) / 2)) 28px; scroll-behavior: smooth; }
 .main.blank .thread { flex: none; overflow: visible; margin-top: auto; padding-bottom: 8px; }
 .main.blank .dock { margin-bottom: auto; }
 .welcome { display: grid; justify-items: center; gap: 4px; text-align: center; animation: rise .5s var(--ease) both; }
@@ -149,7 +149,8 @@ code { font-family: var(--mono); font-size: .9em; padding: 1px 6px; border-radiu
 .welcome h1::first-letter { color: inherit; }
 .welcome-sub { margin: 2px 0 8px; font-size: 15.5px; color: var(--muted); }
 
-.messages { display: grid; gap: 14px; }
+.messages { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; min-width: 0; }
+.messages > * { min-width: 0; max-width: 100%; }
 .msg { display: flex; animation: rise .3s var(--ease) both; }
 .msg.user { justify-content: flex-end; margin-top: 10px; }
 .msg.user:first-child { margin-top: 0; }
@@ -158,7 +159,8 @@ code { font-family: var(--mono); font-size: .9em; padding: 1px 6px; border-radiu
 .who-orb { width: 16px; height: 16px; border-radius: 50%; background: var(--aurora); box-shadow: 0 0 12px color-mix(in srgb, var(--a2) 45%, transparent); }
 .who-orb.busy { animation: breathe 1.4s ease-in-out infinite; }
 .answer { flex: 1; min-width: 0; }
-.prose { overflow-wrap: anywhere; line-height: 1.7; }
+.prose { min-width: 0; overflow-wrap: anywhere; line-height: 1.7; }
+.prose code { overflow-wrap: anywhere; }
 .prose > :first-child { margin-top: 0; }
 .prose > :last-child { margin-bottom: 0; }
 .prose p { margin: 0 0 12px; }
@@ -173,13 +175,35 @@ code { font-family: var(--mono); font-size: .9em; padding: 1px 6px; border-radiu
 .prose blockquote { margin: 0 0 12px; padding: 4px 14px; border-left: 3px solid var(--border-2); color: var(--text-2); }
 .code { margin: 0 0 14px; border-radius: 12px; border: 1px solid var(--border-2); overflow: hidden; background: var(--code); }
 .code-bar { display: flex; align-items: center; justify-content: space-between; padding: 4px 6px 4px 14px; border-bottom: 1px solid var(--border); font-size: 12px; color: var(--muted); background: var(--surface); }
-.code pre { margin: 0; padding: 14px; overflow-x: auto; font: 12.5px/1.6 var(--mono); }
+.code pre { margin: 0; padding: 14px; overflow-x: auto; font: 12.5px/1.6 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 .code code, pre code { padding: 0; background: none; }
 .table { margin: 0 0 14px; overflow-x: auto; border: 1px solid var(--border-2); border-radius: 12px; }
 .table table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
-.table th, .table td { padding: 8px 12px; text-align: left; border-bottom: 1px solid var(--border); }
+.table th, .table td { padding: 8px 12px; text-align: left; vertical-align: top; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; min-width: 72px; }
+.table th { overflow-wrap: normal; }
 .table th { background: var(--surface); font-weight: 600; }
 .table tr:last-child td { border-bottom: 0; }
+.thread { container: conversa / inline-size; }
+/* Tabelas largas em área estreita: cada linha vira um cartão "coluna: valor" (sem rolar para o lado). */
+@container conversa (max-width: 620px) {
+  .table table[data-stack] { display: block; width: 100%; border: 0; border-radius: 0; overflow: visible; }
+  .table table[data-stack] thead { display: none; }
+  .table table[data-stack] tbody, .table table[data-stack] tr, .table table[data-stack] td { display: block; width: auto; min-width: 0; }
+  .table table[data-stack] tr { margin: 0 0 10px; padding: 6px 0; border: 1px solid var(--border-2); border-radius: 12px; background: var(--surface); }
+  .table table[data-stack] td { padding: 5px 14px; border: 0; }
+  .table table[data-stack] td::before { content: attr(data-label); display: block; margin-bottom: 1px; font-size: 11.5px; font-weight: 600; letter-spacing: .02em; color: var(--muted); }
+}
+@container conversa (max-width: 820px) {
+  .table table[data-stack="wide"] { display: block; width: 100%; border: 0; border-radius: 0; overflow: visible; }
+  .table table[data-stack="wide"] thead { display: none; }
+  .table table[data-stack="wide"] tbody, .table table[data-stack="wide"] tr, .table table[data-stack="wide"] td { display: block; width: auto; min-width: 0; }
+  .table table[data-stack="wide"] tr { margin: 0 0 10px; padding: 6px 0; border: 1px solid var(--border-2); border-radius: 12px; background: var(--surface); }
+  .table table[data-stack="wide"] td { padding: 5px 14px; border: 0; }
+  .table table[data-stack="wide"] td::before { content: attr(data-label); display: block; margin-bottom: 1px; font-size: 11.5px; font-weight: 600; letter-spacing: .02em; color: var(--muted); }
+}
+@container conversa (max-width: 620px) { .table:has(table[data-stack]) { border: 0; border-radius: 0; overflow: visible; } }
+@container conversa (max-width: 820px) { .table:has(table[data-stack="wide"]) { border: 0; border-radius: 0; overflow: visible; } }
+
 .msg-actions { display: flex; gap: 0; margin-top: 8px; margin-left: -6px; opacity: .55; transition: opacity .15s; }
 .msg:hover .msg-actions, .msg:last-child .msg-actions { opacity: 1; }
 .msg-actions .mini { width: 30px; height: 30px; padding: 0; justify-content: center; }

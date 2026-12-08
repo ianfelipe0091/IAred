@@ -81,6 +81,13 @@ const marked = new Marked({
 });
 
 DOMPurify.addHook("afterSanitizeAttributes", (node) => {
+  // Tabelas: cada célula leva o nome da coluna, para virar cartão em telas estreitas.
+  const cols = node.tagName === "TABLE" ? node.tHead?.rows[0]?.cells.length || 0 : 0;
+  if (cols >= 3) node.setAttribute("data-stack", cols >= 7 ? "wide" : "");
+  if (node.tagName === "TD") {
+    const th = node.closest("table")?.tHead?.rows[0]?.cells[node.cellIndex];
+    if (th) node.setAttribute("data-label", th.textContent.trim().slice(0, 80));
+  }
   if (node.tagName === "A") {
     node.setAttribute("target", "_blank");
     node.setAttribute("rel", "noopener noreferrer");
@@ -93,7 +100,7 @@ export function renderMarkdown(src) {
   const text = fences % 2 === 1 ? `${src}\n\`\`\`` : src;
   const html = marked.parse(text);
   return DOMPurify.sanitize(html, {
-    ADD_ATTR: ["target", "data-lang", "data-action"],
+    ADD_ATTR: ["target", "data-lang", "data-action", "data-label", "data-stack"],
     FORBID_TAGS: ["style", "form", "input", "iframe"],
   });
 }
