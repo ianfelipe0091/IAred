@@ -72,8 +72,28 @@
       ],
       "category": "Utility",
       "icon": "build/icon-win.png",
-      "maintainer": "KIRA <contato@kira-cb0.pages.dev>"
+      "maintainer": "KIRA <contato@kira-cb0.pages.dev>",
+      "executableName": "kira-agent",
+      "synopsis": "Agente de IA do KIRA para o seu computador",
+      "description": "KIRA Agent: os modelos do KIRA como agente no seu computador (depuração, segurança e tarefas agendadas)."
     },
-    "artifactName": "KIRA-Agent-${version}-${os}-${arch}.${ext}"
+    "artifactName": "KIRA-Agent-${version}-${os}-${arch}.${ext}",
+    "deb": {
+      "packageName": "kira-agent",
+      "depends": [
+        "libgtk-3-0 | libgtk-3-0t64",
+        "libnotify4",
+        "libnss3",
+        "libxss1",
+        "libxtst6",
+        "xdg-utils",
+        "libatspi2.0-0 | libatspi2.0-0t64",
+        "libuuid1",
+        "libsecret-1-0",
+        "libasound2 | libasound2t64",
+        "libgbm1",
+        "libdrm2"
+      ]
+    }
   }
 }

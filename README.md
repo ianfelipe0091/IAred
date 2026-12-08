@@ -82,7 +82,20 @@ A pasta `agent/` tem o **KIRA Agent**, um app (Electron) para Windows, macOS e L
 - **Tarefas agendadas:** diária, semanal ou por intervalo. Rodam com o app na bandeja, só com ferramentas já liberadas e nunca com comandos que alteram o sistema; o relatório fica no histórico e aparece como notificação.
 - **Segurança do app:** a interface não acessa o Node (contextIsolation e sandbox); as chamadas de rede saem pelo processo principal, só para HTTPS; a CSP bloqueia conexões diretas da página.
 
-Instaladores: a cada tag `agent-v*` (ex.: `agent-v1.0.0`), o GitHub Actions gera `.exe`, `.dmg`, `.AppImage` e `.deb` e publica em **Releases**. Para rodar em desenvolvimento: `cd agent && npm install && npm start`; testes: `npm test`.
+Instaladores: a cada tag ou release `agent-v*` (ex.: `agent-v1.1.1`), o GitHub Actions gera os pacotes abaixo e publica em **Releases**. Os dois Linux são compilados em runners nativos (x86_64 e ARM64), têm a arquitetura conferida e são instalados e abertos no próprio workflow antes de publicar.
+
+| Sistema | Arquivo |
+|---|---|
+| Windows | `KIRA-Agent-<versão>-win-x64.exe` |
+| macOS (Apple e Intel) | `KIRA-Agent-<versão>-mac-universal.dmg` |
+| Linux x86_64 (Intel/AMD) | `KIRA-Agent-<versão>-linux-amd64.deb` ou `-linux-x86_64.AppImage` |
+| Linux ARM64 (aarch64): Kali/Ubuntu/Debian ARM, Raspberry Pi, VM Linux em Mac M1/M2/M3 | `KIRA-Agent-<versão>-linux-arm64.deb` ou `-linux-arm64.AppImage` |
+
+Para saber qual Linux usar, rode `uname -m`: `x86_64` → amd64; `aarch64` → arm64.
+
+Instalar o `.deb` (Debian, Ubuntu, Kali) na pasta onde ele foi baixado: `sudo apt install ./KIRA-Agent-<versão>-linux-arm64.deb` (o `apt` instala as dependências). Abrir: menu de aplicativos → **KIRA Agent**, ou `kira-agent` no terminal. Em máquinas virtuais (VirtualBox, VMware, UTM, Parallels) o app desliga a aceleração por GPU sozinho, para não abrir com a janela preta; `KIRA_DISABLE_GPU=1 kira-agent` força isso em qualquer máquina.
+
+Para rodar em desenvolvimento: `cd agent && npm install && npm start`; testes: `npm test`.
 
 O workflow **Publicar o site** publica o KIRA no Cloudflare Pages a cada push, usando o secret `CLOUDFLARE_API_TOKEN` do repositório.
 

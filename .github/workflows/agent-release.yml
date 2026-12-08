@@ -1,10 +1,13 @@
-# Gera os instaladores do KIRA Agent (Windows, macOS e Linux).
-# Uma tag ou release "agent-v*" (ex.: agent-v1.0.0) publica os instaladores na página de Releases.
+# Gera os instaladores do KIRA Agent: Windows (x64), macOS (universal), Linux x86_64 e Linux ARM64.
+# Uma tag ou release "agent-v*" (ex.: agent-v1.1.1) publica os instaladores na página de Releases.
+# Mudanças em agent/ só compilam e testam (sem publicar nada).
 name: KIRA Agent - instaladores
 
 on:
   push:
     tags: ["agent-v*"]
+    branches: ["claude/tender-dirac-twvlok"]
+    paths: ["agent/**", ".github/workflows/agent-release.yml"]
   release:
     types: [published]
   workflow_dispatch:
@@ -17,7 +20,26 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest, ubuntu-latest]
+        include:
+          - name: windows
+            os: windows-latest
+            args: ""
+          - name: macos
+            os: macos-latest
+            args: ""
+          - name: linux-x64
+            os: ubuntu-latest
+            args: "--linux --x64"
+            deb_arch: amd64
+            elf: "x86-64"
+          # Runner ARM64 nativo: o Electron e as ferramentas de empacotamento rodam em aarch64,
+          # e o pacote é instalado e aberto aqui mesmo antes de ir para a release.
+          - name: linux-arm64
+            os: ubuntu-24.04-arm
+            args: "--linux --arm64"
+            deb_arch: arm64
+            elf: "ARM aarch64"
+    name: build (${{ matrix.name }})
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -32,10 +54,52 @@ jobs:
       - name: Gerar instalador
         # Mac: assinatura ad-hoc (identity "-" no package.json); sem ela o macOS diz que o app está "danificado".
         # Windows: sem certificado (o SmartScreen avisa na instalação).
-        run: npx electron-builder --publish never
+        run: npx electron-builder ${{ matrix.args }} --publish never
+        shell: bash
+
+      - name: Conferir arquitetura do .deb e dos binários
+        if: matrix.deb_arch
+        shell: bash
+        run: |
+          set -euo pipefail
+          deb=$(ls release/*-linux-${{ matrix.deb_arch }}.deb)
+          echo "Pacote: $deb"
+          dpkg-deb -f "$deb" Package Version Architecture Depends
+          arch=$(dpkg-deb -f "$deb" Architecture)
+          [ "$arch" = "${{ matrix.deb_arch }}" ] || { echo "::error::Architecture=$arch, esperado ${{ matrix.deb_arch }}"; exit 1; }
+          x=$(mktemp -d); dpkg-deb -x "$deb" "$x"
+          file "$x/opt/KIRA Agent/kira-agent"
+          bad=$(find "$x/opt" -type f -exec file {} + | grep ELF | grep -v "${{ matrix.elf }}" || true)
+          [ -z "$bad" ] || { echo "::error::Binários de outra arquitetura no pacote: $bad"; exit 1; }
+          echo "OK: pacote $arch e todos os binários são ${{ matrix.elf }}."
+
+      - name: Instalar o .deb e abrir o app
+        if: matrix.deb_arch
+        shell: bash
+        run: |
+          set -uo pipefail
+          echo "Máquina: $(uname -m)"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xvfb > /dev/null
+          sudo apt-get install -y ./release/*-linux-${{ matrix.deb_arch }}.deb
+          dpkg -s kira-agent | grep -E "^(Status|Architecture|Version)"
+          command -v kira-agent
+          file -L "$(command -v kira-agent)"
+          # Abre numa tela virtual: o app tem que continuar rodando (sem travar nem fechar) por 40 s.
+          export KIRA_DISABLE_GPU=1
+          xvfb-run -a timeout 40 kira-agent > app.log 2>&1
+          code=$?
+          tail -n 25 app.log || true
+          if [ "$code" -eq 124 ]; then
+            echo "OK: o KIRA Agent abriu e continuou rodando em $(uname -m)."
+          else
+            echo "::error::O app fechou com código $code em $(uname -m): $(tail -n 5 app.log | tr '\n' ' ')"
+            exit 1
+          fi
+
       - uses: actions/upload-artifact@v4
         with:
-          name: kira-agent-${{ matrix.os }}
+          name: kira-agent-${{ matrix.name }}
           path: |
             agent/release/*.exe
             agent/release/*.dmg
@@ -57,7 +121,16 @@ jobs:
           name: KIRA Agent ${{ github.ref_name }}
           body: |
             Instaladores do KIRA Agent. Baixe o do seu sistema:
-            - **Windows:** arquivo `.exe`
-            - **macOS:** arquivo `.dmg` (arraste para Aplicativos; na primeira vez, clique com o botão direito no app → Abrir)
-            - **Linux:** `.AppImage` (dê permissão de execução) ou `.deb`
+            - **Windows:** arquivo `-win-x64.exe`
+            - **macOS:** arquivo `-mac-universal.dmg` (Apple e Intel; arraste para Aplicativos; na primeira vez, clique com o botão direito no app → Abrir)
+            - **Linux x86_64 (Intel/AMD):** `-linux-amd64.deb` ou `-linux-x86_64.AppImage`
+            - **Linux ARM64 (aarch64)** — Kali/Ubuntu/Debian ARM, Raspberry Pi 4/5, VMs Linux em Mac M1/M2/M3: `-linux-arm64.deb` ou `-linux-arm64.AppImage`
+
+            Não sabe qual Linux é o seu? Rode `uname -m` no terminal: `x86_64` → amd64; `aarch64` → arm64.
+
+            Instalar o .deb (Debian, Ubuntu, Kali):
+            ```
+            sudo apt install ./KIRA-Agent-<versão>-linux-arm64.deb
+            ```
+            Abrir: menu de aplicativos → **KIRA Agent**, ou `kira-agent` no terminal.
           files: dist/*

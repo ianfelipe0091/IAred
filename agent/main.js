@@ -14,6 +14,28 @@ let win = null;
 let tray = null;
 let quitting = false;
 
+// Máquinas virtuais (VirtualBox, VMware, QEMU/UTM, Parallels…) costumam não ter aceleração 3D,
+// principalmente com Linux ARM64 num Mac Apple Silicon: com a GPU ligada, a janela pode abrir preta.
+// Nelas o app desenha sem GPU. KIRA_DISABLE_GPU=1 força o mesmo em qualquer máquina.
+function runningInVM() {
+  if (process.platform !== "linux") return false;
+  try {
+    const dmi = ["product_name", "sys_vendor", "board_vendor"]
+      .map((f) => {
+        try {
+          return fs.readFileSync(`/sys/class/dmi/id/${f}`, "utf8");
+        } catch {
+          return "";
+        }
+      })
+      .join(" ");
+    return /virtualbox|innotek|vmware|qemu|kvm|parallels|utm|hyper-v|xen/i.test(dmi);
+  } catch {
+    return false;
+  }
+}
+if (process.env.KIRA_DISABLE_GPU === "1" || runningInVM()) app.disableHardwareAcceleration();
+
 if (!app.requestSingleInstanceLock()) app.quit();
 
 const dataFile = (name) => path.join(app.getPath("userData"), name);
