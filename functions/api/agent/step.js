@@ -8,6 +8,8 @@ import { resolveEngine } from "../../_lib/providers.js";
 
 const MAX_TOTAL_CHARS = 1_500_000;
 const OS_NAMES = { win32: "Windows", darwin: "macOS", linux: "Linux" };
+// Teto dos passos do agente entre um pedido e a resposta final (cada pedido pode ter até 40 passos).
+const AGENT_STEP_LIMITS = { perHour: 600, perDay: 3000 };
 
 // POST: um passo do agente. Recebe a conversa (com os resultados das ferramentas já executadas no
 // computador do usuário) e devolve a resposta do modelo: texto e/ou novas chamadas de ferramenta.
@@ -32,17 +34,25 @@ export async function onRequestPost({ request, env }) {
     return json({ error: "Conversa grande demais para o agente. Comece uma nova." }, 413);
   }
 
-  // Com o banco ativo, cada passo conta nos limites de uso e a personalização entra no prompt.
+  // Com o banco ativo, os limites valem e a personalização entra no prompt.
+  // Cada pedido do usuário conta como uma mensagem, como no chat. Os passos seguintes do agente
+  // (depois de cada ferramenta) têm um teto próprio e bem maior, só contra abuso.
   let profile = null;
   if (auth.user && (await dbStatus(env)).state === "ready") {
     const db = dbFor(auth, auth.token, await serverKey(env));
-    const [limit, p] = await Promise.all([loadLimits(env).then((l) => checkLimits(db, l)), loadProfile(db).catch(() => null)]);
+    const newTurn = messages[messages.length - 1].role === "user";
+    const kind = newTurn ? "message" : "agent_step";
+    const [limit, p] = await Promise.all([
+      newTurn ? loadLimits(env).then((l) => checkLimits(db, l)) : checkLimits(db, AGENT_STEP_LIMITS, "agent_step"),
+      loadProfile(db).catch(() => null),
+    ]);
     if (!limit.ok) {
       const unit = limit.scope === "hour" ? "por hora" : "por dia";
-      return json({ error: `Você atingiu o limite de ${limit.limit} mensagens ${unit}.`, limit: true, retryAt: limit.retryAt }, 429);
+      const what = newTurn ? (limit.limit === 1 ? "mensagem" : "mensagens") : "ações do agente";
+      return json({ error: `Você atingiu o limite de ${limit.limit} ${what} ${unit}.`, limit: true, retryAt: limit.retryAt }, 429);
     }
     profile = p;
-    await recordUsage(db).catch(() => {});
+    await recordUsage(db, kind).catch(() => {});
   }
 
   const instructions = await loadPromptConfig(env);
