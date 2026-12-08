@@ -7,6 +7,7 @@ contextBridge.exposeInMainWorld("kira", {
   info: () => ipcRenderer.invoke("agent:info"),
   request: (req) => ipcRenderer.invoke("net:request", req),
   needsFreshApproval: (name, args) => ipcRenderer.invoke("agent:needsFreshApproval", name, args),
+  riskLevel: (name, args) => ipcRenderer.invoke("agent:riskLevel", name, args),
   runTool: (name, args) => ipcRenderer.invoke("agent:runTool", name, args),
   notify: (title, body) => ipcRenderer.invoke("app:notify", title, body),
   openExternal: (url) => ipcRenderer.invoke("app:openExternal", url),

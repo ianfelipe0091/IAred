@@ -41,6 +41,11 @@ const expandHome = (p) => (String(p || "").startsWith("~") ? path.join(os.homedi
 const CHANGES_SYSTEM =
   /\b(rm|rmdir|del|erase|rd|format|mkfs|dd|shutdown|reboot|halt|poweroff|kill|killall|pkill|taskkill|stop-process|remove-item|move-item|rename-item|set-itemproperty|new-itemproperty|reg\s+(add|delete)|sc\s+(delete|stop|config)|chmod|chown|chattr|useradd|userdel|usermod|passwd|net\s+user|apt(-get)?|yum|dnf|pacman|brew|choco|winget|pip|npm|systemctl|launchctl|service|crontab|schtasks|mv|cp|tee|truncate|curl|wget|invoke-webrequest|iwr|set-executionpolicy|diskpart|bcdedit|netsh|iptables|ufw|firewall-cmd|defaults\s+write|sudo)\b|>|\|\s*(sh|bash|iex|invoke-expression)\b/i;
 
+// Ações catastróficas (apagar o disco ou o sistema, formatar, destruir partições): pedem confirmação em
+// qualquer modo, inclusive no acesso completo.
+const CATASTROPHIC =
+  /\b(mkfs|fdisk|parted|wipefs|diskpart|clear-disk|initialize-disk|remove-partition|bcdedit)\b|\bformat(\.com)?\s+[a-z]:|\brm\s+(-[a-z]*\s+)*-?[a-z]*r[a-z]*f?[a-z]*\s+(\/|~|\$home|\/\*|c:\\?)(\s|$)|\bdd\b[^|]*\bof=\/dev\/|remove-item\s+.*-recurse.*\s(c:\\?|\$env:systemroot|\/)(\s|$)|:\(\)\s*\{\s*:\|:&\s*\};:/i;
+
 const tools = [
   {
     name: "system_info",
@@ -282,10 +287,22 @@ function needsFreshApproval(name, args) {
   return Boolean(tool?.alwaysAsk?.(args || {}));
 }
 
+// Nível de risco de uma chamada: "read" (só lê), "change" (altera o sistema) ou "catastrophic".
+function riskLevel(name, args = {}) {
+  const tool = all.find((t) => t.name === name);
+  if (!tool) return "change";
+  if (name === "run_command") {
+    const cmd = String(args.command || "");
+    if (CATASTROPHIC.test(cmd)) return "catastrophic";
+    return CHANGES_SYSTEM.test(cmd) ? "change" : "read";
+  }
+  return tool.readOnly ? "read" : "change";
+}
+
 async function runTool(name, args) {
   const tool = tools.find((t) => t.name === name);
   if (!tool) throw new Error(`Ferramenta desconhecida: ${name}`);
   return tool.run(args && typeof args === "object" ? args : {});
 }
 
-module.exports = { definitions, catalog, runTool, needsFreshApproval, CHANGES_SYSTEM };
+module.exports = { definitions, catalog, runTool, needsFreshApproval, riskLevel, CHANGES_SYSTEM, CATASTROPHIC };

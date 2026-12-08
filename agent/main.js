@@ -26,7 +26,8 @@ const readJson = (name, fallback) => {
 };
 const writeJson = (name, value) => fs.writeFileSync(dataFile(name), JSON.stringify(value, null, 2));
 
-const ICON = path.join(__dirname, "build", "icon.png");
+// Mac usa o ícone na grade da Apple (com margem); Windows e Linux, o de margem menor.
+const ICON = path.join(__dirname, "build", process.platform === "darwin" ? "icon.png" : "icon-win.png");
 
 function createWindow() {
   win = new BrowserWindow({
@@ -98,6 +99,7 @@ ipcMain.handle("agent:info", () => ({
 }));
 
 ipcMain.handle("agent:needsFreshApproval", (_e, name, args) => tools.needsFreshApproval(name, args));
+ipcMain.handle("agent:riskLevel", (_e, name, args) => tools.riskLevel(name, args));
 
 ipcMain.handle("agent:runTool", async (_e, name, args) => {
   try {

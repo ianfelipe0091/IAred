@@ -1,18 +1,20 @@
-// Interface do KIRA Agent: login, conversas, ciclo do agente (modelo ↔ ferramentas), aprovações e tarefas.
-import { renderMarkdown, escapeHtml } from "./markdown.js";
+// Interface do KIRA Agent: login, conversas (várias rodando ao mesmo tempo), ciclo do agente
+// (modelo ↔ ferramentas), modos de permissão, tarefas agendadas e configurações.
+import { icon } from "./icons.js";
+import { escapeHtml, renderMarkdown } from "./markdown.js";
 
 const $ = (s) => document.querySelector(s);
-const DEFAULT_SERVER = "https://kira-cb0.pages.dev";
+const SERVER = "https://kira-cb0.pages.dev";
 const MAX_STEPS = 40;
 const TZ = Intl.DateTimeFormat().resolvedOptions().timeZone;
 
 const els = {
   auth: $("#auth"), authForm: $("#auth-form"), authEmail: $("#auth-email"), authPassword: $("#auth-password"),
-  authServer: $("#auth-server"), authStatus: $("#auth-status"), authSubmit: $("#auth-submit"),
-  app: $("#app"), convList: $("#conv-list"), convTitle: $("#conv-title"), model: $("#model"),
-  thread: $("#thread"), welcome: $("#welcome"), messages: $("#messages"), starters: $("#starters"),
-  composer: $("#composer"), input: $("#input"), send: $("#send"),
-  taskList: $("#task-list"), taskCount: $("#task-count"), permList: $("#perm-list"), accountEmail: $("#account-email"),
+  authStatus: $("#auth-status"), authSubmit: $("#auth-submit"),
+  app: $("#app"), convList: $("#conv-list"), search: $("#search"), convTitle: $("#conv-title"), model: $("#model"),
+  modeChip: $("#mode-chip"), thread: $("#thread"), welcome: $("#welcome"), greeting: $("#greeting"),
+  messages: $("#messages"), starters: $("#starters"), composer: $("#composer"), input: $("#input"), send: $("#send"),
+  dockHint: $("#dock-hint"), settings: $("#settings"), modes: $("#modes"), taskList: $("#task-list"), taskCount: $("#task-count"),
 };
 
 // ---------------- Armazenamento local ----------------
@@ -35,69 +37,78 @@ const store = {
   },
 };
 
+// Modos de permissão, como nos assistentes grandes.
+const MODES = {
+  full: {
+    label: "Acesso completo",
+    icon: "bolt",
+    desc: "O agente usa todas as ferramentas e roda comandos sem perguntar. Só pede confirmação para ações que podem destruir o sistema.",
+  },
+  ask_changes: {
+    label: "Perguntar antes de alterar",
+    icon: "shieldCheck",
+    desc: "Investiga sozinho (sistema, processos, logs, arquivos), mas pede sua aprovação antes de qualquer coisa que altere o computador.",
+  },
+  ask: {
+    label: "Perguntar sempre",
+    icon: "hand",
+    desc: "Pede sua aprovação antes de cada ferramenta, inclusive as de leitura.",
+  },
+};
+
 const state = {
   info: null,
-  server: store.get("server", DEFAULT_SERVER),
   session: store.get("session", null),
-  authEnabled: true,
   models: [],
   convs: store.get("convs", []),
   currentId: null,
-  perms: store.get("perms", {}), // nome da ferramenta → "allow"
-  running: null, // { convId, aborted }
-  ui: {}, // estado visual das chamadas de ferramenta: id → { status, output }
+  mode: store.get("mode", "full"),
+  runs: new Map(), // conversa → { aborted, status }: várias conversas podem rodar ao mesmo tempo
+  calls: {}, // id da chamada → { status, pending, risk, open }
+  openGroups: new Set(),
+  filter: "",
 };
+// Instalações antigas tinham permissões por ferramenta; agora o modo decide.
+localStorage.removeItem("kira-agent:perms");
+localStorage.removeItem("kira-agent:server");
 
 const uid = () => crypto.randomUUID();
-const saveConvs = () => store.set("convs", state.convs.slice(0, 200));
+const saveConvs = () => store.set("convs", state.convs.slice(0, 300));
 const current = () => state.convs.find((c) => c.id === state.currentId) || null;
+const runOf = (id) => state.runs.get(id);
 
 function toast(text, kind = "") {
   const el = document.createElement("div");
   el.className = `toast ${kind}`;
   el.textContent = text;
   $("#toasts").appendChild(el);
-  setTimeout(() => el.remove(), 4000);
+  setTimeout(() => el.classList.add("out"), 3200);
+  setTimeout(() => el.remove(), 3600);
 }
 
-// ---------------- Servidor e login ----------------
+function hydrateIcons(root = document) {
+  root.querySelectorAll("[data-icon]").forEach((el) => {
+    el.innerHTML = icon(el.dataset.icon);
+    el.removeAttribute("data-icon");
+  });
+}
 
-// Rede pelo processo principal do app; devolve algo parecido com a resposta do fetch.
+// ---------------- Rede e login ----------------
+
+// Rede pelo processo principal do app (sem as restrições de CORS da página local).
 async function http(url, { method = "GET", headers = {}, body } = {}) {
-  const r = await window.kira.request({ url, method, headers, body });
+  let r;
+  try {
+    r = await window.kira.request({ url, method, headers, body });
+  } catch {
+    throw new Error("Sem conexão com o KIRA. Verifique a internet.");
+  }
   return { ok: r.status >= 200 && r.status < 300, status: r.status, json: async () => JSON.parse(r.text || "{}") };
 }
 
-async function authHeaders() {
-  const h = { "content-type": "application/json" };
-  let s = state.session;
-  if (s && s.expires_at * 1000 - Date.now() < 5 * 60_000) s = await refreshSession().catch(() => s);
-  if (s) h.authorization = `Bearer ${s.access_token}`;
-  return h;
-}
-
-async function api(path, body) {
-  const res = await http(`${state.server}${path}`, {
-    method: body ? "POST" : "GET",
-    headers: await authHeaders(),
-    body: body ? JSON.stringify(body) : undefined,
-  });
-  const data = await res.json().catch(() => ({}));
-  if (res.status === 401 && data.auth) {
-    signOut();
-    throw new Error("Sua sessão expirou. Entre de novo.");
-  }
-  if (!res.ok) {
-    const err = new Error(data.error || `Erro HTTP ${res.status}`);
-    err.data = data;
-    throw err;
-  }
-  return data;
-}
-
 async function authConfig() {
-  const res = await http(`${state.server}/api/auth/config`);
-  if (!res.ok) throw new Error("Não foi possível falar com o servidor do KIRA.");
+  const res = await http(`${SERVER}/api/auth/config`);
+  if (!res.ok) throw new Error("O servidor do KIRA não respondeu. Tente de novo em instantes.");
   return res.json();
 }
 
@@ -115,30 +126,52 @@ async function gotrue(cfg, path, body) {
   return data;
 }
 
+let refreshing = null;
 async function refreshSession() {
-  const cfg = await authConfig();
-  const s = await gotrue(cfg, "token?grant_type=refresh_token", { refresh_token: state.session.refresh_token });
-  state.session = s;
-  store.set("session", s);
-  return s;
+  refreshing ||= (async () => {
+    const cfg = await authConfig();
+    const s = await gotrue(cfg, "token?grant_type=refresh_token", { refresh_token: state.session.refresh_token });
+    state.session = s;
+    store.set("session", s);
+    return s;
+  })().finally(() => (refreshing = null));
+  return refreshing;
+}
+
+async function api(path, body) {
+  const headers = { "content-type": "application/json" };
+  let s = state.session;
+  if (s && s.expires_at * 1000 - Date.now() < 5 * 60_000) s = await refreshSession().catch(() => s);
+  if (s) headers.authorization = `Bearer ${s.access_token}`;
+  const res = await http(`${SERVER}${path}`, { method: body ? "POST" : "GET", headers, body: body ? JSON.stringify(body) : undefined });
+  const data = await res.json().catch(() => ({}));
+  if (res.status === 401 && data.auth) {
+    signOut("Sua sessão expirou. Entre de novo.");
+    throw new Error("Sessão expirada.");
+  }
+  if (!res.ok) {
+    const err = new Error(data.error || `Erro ${res.status} no servidor do KIRA.`);
+    err.data = data;
+    throw err;
+  }
+  return data;
 }
 
 els.authForm.addEventListener("submit", async (e) => {
   e.preventDefault();
-  state.server = (els.authServer.value.trim() || DEFAULT_SERVER).replace(/\/+$/, "");
-  store.set("server", state.server);
+  const email = els.authEmail.value.trim();
+  if (!email || !els.authPassword.value) return setAuthStatus("Preencha o email e a senha.", "error");
   els.authSubmit.disabled = true;
   setAuthStatus("Entrando…");
   try {
     const cfg = await authConfig();
-    if (!cfg.enabled) {
-      state.authEnabled = false;
-      return enterApp();
+    if (cfg.enabled) {
+      const s = await gotrue(cfg, "token?grant_type=password", { email, password: els.authPassword.value });
+      state.session = s;
+      store.set("session", s);
     }
-    const s = await gotrue(cfg, "token?grant_type=password", { email: els.authEmail.value.trim(), password: els.authPassword.value });
-    state.session = s;
-    store.set("session", s);
     els.authPassword.value = "";
+    setAuthStatus("");
     enterApp();
   } catch (err) {
     setAuthStatus(err.message, "error");
@@ -146,74 +179,140 @@ els.authForm.addEventListener("submit", async (e) => {
     els.authSubmit.disabled = false;
   }
 });
+$("#auth-signup").addEventListener("click", () => window.kira.openExternal(SERVER));
 
 function setAuthStatus(text, kind = "") {
   els.authStatus.textContent = text;
   els.authStatus.className = `status ${kind}`;
 }
 
-function showAuth() {
+function showAuth(message = "") {
   els.app.hidden = true;
   els.auth.hidden = false;
-  els.authServer.value = state.server;
-  els.authEmail.focus();
+  setAuthStatus(message, message ? "error" : "");
+  (els.authEmail.value ? els.authPassword : els.authEmail).focus();
 }
 
-function signOut() {
+function signOut(message = "") {
+  for (const run of state.runs.values()) run.aborted = true;
   state.session = null;
   store.set("session", null);
-  showAuth();
+  if (els.settings.open) els.settings.close();
+  showAuth(message);
 }
-$("#sign-out").addEventListener("click", signOut);
+$("#sign-out").addEventListener("click", () => signOut());
+$("#open-site").addEventListener("click", () => window.kira.openExternal(SERVER));
 
-// ---------------- Modelos ----------------
+// ---------------- Modelos e modo de permissão ----------------
 
 async function loadModels() {
   try {
-    const { models } = await api("/api/model");
-    state.models = models || [];
+    state.models = (await api("/api/model")).models || [];
   } catch {
     state.models = [];
   }
   const chosen = store.get("model", "");
-  els.model.innerHTML = state.models.map((m) => `<option value="${escapeHtml(m.id)}">${escapeHtml(m.label)}</option>`).join("");
+  els.model.innerHTML = state.models.length
+    ? state.models.map((m) => `<option value="${escapeHtml(m.id)}">${escapeHtml(m.label)}</option>`).join("")
+    : `<option value="">Sem modelos</option>`;
   if (state.models.some((m) => m.id === chosen)) els.model.value = chosen;
 }
 els.model.addEventListener("change", () => store.set("model", els.model.value));
 
+function renderMode() {
+  const m = MODES[state.mode] || MODES.full;
+  els.modeChip.className = `chip mode-${state.mode}`;
+  els.modeChip.innerHTML = `${icon(m.icon)}<span>${m.label}</span>`;
+  els.dockHint.innerHTML =
+    state.mode === "full"
+      ? `${icon("bolt")} Acesso completo: o agente age no seu computador sem perguntar. <button class="link" data-settings="perms">Alterar</button>`
+      : `${icon(m.icon)} ${m.label}. <button class="link" data-settings="perms">Alterar</button>`;
+  els.modes.innerHTML = Object.entries(MODES)
+    .map(
+      ([key, v]) => `<button class="mode-card ${key === state.mode ? "active" : ""}" data-mode="${key}">
+        <span class="mode-icon">${icon(v.icon)}</span>
+        <span class="mode-text"><b>${v.label}</b><small>${v.desc}</small></span>
+        <span class="mode-check">${icon("check")}</span></button>`,
+    )
+    .join("");
+}
+els.modes.addEventListener("click", (e) => {
+  const b = e.target.closest("[data-mode]");
+  if (!b) return;
+  state.mode = b.dataset.mode;
+  store.set("mode", state.mode);
+  renderMode();
+  toast(`Modo: ${MODES[state.mode].label}`);
+});
+els.modeChip.addEventListener("click", () => openSettings("perms"));
+
 // ---------------- Conversas ----------------
 
-function renderConvList() {
-  const list = [...state.convs].sort((a, b) => b.updatedAt - a.updatedAt);
-  els.convList.innerHTML = list.length
-    ? list
-        .map(
-          (c) => `<div class="conv ${c.id === state.currentId ? "active" : ""}">
-            <button class="conv-open" data-open="${c.id}" title="${escapeHtml(c.title)}">${state.running?.convId === c.id ? "● " : ""}${escapeHtml(c.title)}</button>
-            <button class="conv-del" data-del="${c.id}" title="Apagar">✕</button></div>`,
-        )
-        .join("")
-    : `<p class="muted small">Nenhuma conversa ainda.</p>`;
+function dayGroup(t) {
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const d = new Date(t);
+  d.setHours(0, 0, 0, 0);
+  const days = Math.round((today - d) / 86_400_000);
+  return days <= 0 ? "Hoje" : days === 1 ? "Ontem" : days < 7 ? "Últimos 7 dias" : days < 30 ? "Últimos 30 dias" : "Mais antigas";
 }
+
+function renderConvList() {
+  const q = state.filter.toLowerCase();
+  const list = [...state.convs].filter((c) => !q || c.title.toLowerCase().includes(q)).sort((a, b) => b.updatedAt - a.updatedAt);
+  if (!list.length) {
+    els.convList.innerHTML = `<p class="empty">${q ? "Nada encontrado." : "Suas conversas aparecem aqui."}</p>`;
+    return;
+  }
+  let group = "";
+  els.convList.innerHTML = list
+    .map((c) => {
+      const g = dayGroup(c.updatedAt);
+      const head = g !== group ? `<p class="group">${g}</p>` : "";
+      group = g;
+      const run = runOf(c.id);
+      const waiting = run && Object.values(state.calls).some((x) => x.pending && x.conv === c.id);
+      return `${head}<div class="conv ${c.id === state.currentId ? "active" : ""}">
+        <button class="conv-open" data-open="${c.id}" title="${escapeHtml(c.title)}">
+          ${run ? `<i class="dot ${waiting ? "wait" : "live"}"></i>` : c.scheduled ? `<span class="conv-ic">${icon("clock")}</span>` : ""}
+          <span>${escapeHtml(c.title)}</span></button>
+        <button class="conv-del" data-del="${c.id}" title="Apagar">${icon("trash")}</button></div>`;
+    })
+    .join("");
+}
+
+els.search.addEventListener("input", () => {
+  state.filter = els.search.value.trim();
+  renderConvList();
+});
 
 els.convList.addEventListener("click", (e) => {
   const open = e.target.closest("[data-open]");
   const del = e.target.closest("[data-del]");
-  if (open) openConv(open.dataset.open);
-  if (del && confirm("Apagar esta conversa?")) {
-    if (state.running?.convId === del.dataset.del) state.running.aborted = true;
-    state.convs = state.convs.filter((c) => c.id !== del.dataset.del);
+  if (del) {
+    const c = state.convs.find((x) => x.id === del.dataset.del);
+    if (!c || !confirm(`Apagar "${c.title}"?`)) return;
+    stopRun(c.id);
+    state.convs = state.convs.filter((x) => x.id !== c.id);
     saveConvs();
-    if (state.currentId === del.dataset.del) newConv();
-    renderConvList();
-  }
+    if (state.currentId === c.id) newConv();
+    else renderConvList();
+  } else if (open) openConv(open.dataset.open);
 });
+
+function greet() {
+  const h = new Date().getHours();
+  const name = (state.session?.user?.user_metadata?.name || "").split(" ")[0];
+  els.greeting.textContent = `${h < 5 ? "Boa madrugada" : h < 12 ? "Bom dia" : h < 18 ? "Boa tarde" : "Boa noite"}${name ? `, ${name}` : ""}`;
+}
 
 function newConv() {
   state.currentId = null;
   els.convTitle.textContent = "Nova conversa";
+  greet();
   renderThread();
   renderConvList();
+  updateComposer();
   els.input.focus();
 }
 $("#new-chat").addEventListener("click", newConv);
@@ -221,110 +320,240 @@ $("#new-chat").addEventListener("click", newConv);
 function openConv(id) {
   state.currentId = id;
   els.convTitle.textContent = current()?.title || "Conversa";
-  renderThread();
+  renderThread(true);
   renderConvList();
+  updateComposer();
+  els.input.focus();
 }
 
-// ---------------- Renderização ----------------
+els.convTitle.addEventListener("dblclick", () => {
+  const c = current();
+  if (!c) return;
+  const t = prompt("Nome da conversa:", c.title)?.trim();
+  if (!t) return;
+  c.title = t.slice(0, 80);
+  els.convTitle.textContent = c.title;
+  saveConvs();
+  renderConvList();
+});
+
+// ---------------- Renderização da conversa ----------------
 
 const toolLabel = (name) => state.info?.catalog.find((t) => t.name === name)?.label || name;
 
-function argsSummary(name, args) {
-  if (name === "run_command") return `<code>${escapeHtml(args.command || "")}</code>`;
-  if (args.path) return `<code>${escapeHtml(args.path)}</code>`;
-  if (name === "schedule_task") return escapeHtml(`${args.name || ""} · ${args.frequency || ""} ${args.time || ""}`);
-  const keys = Object.keys(args || {});
-  return keys.length ? escapeHtml(keys.map((k) => `${k}: ${JSON.stringify(args[k])}`).join(" · ").slice(0, 200)) : "";
+function callDetail(name, args = {}) {
+  if (name === "run_command") return args.command || "";
+  if (args.path) return args.path + (args.name_contains ? ` · "${args.name_contains}"` : "");
+  if (name === "list_processes") return args.sort_by === "memory" ? "por memória" : "por CPU";
+  if (name === "read_logs") return args.errors_only ? "só erros e avisos" : "eventos recentes";
+  if (name === "schedule_task") return `${args.name || ""} · ${args.frequency === "weekly" ? "semanal" : args.frequency === "interval" ? `a cada ${args.every_minutes} min` : "diária"}${args.time ? ` às ${args.time}` : ""}`;
+  return "";
 }
 
-function renderThread() {
+const nearBottom = () => els.thread.scrollHeight - els.thread.scrollTop - els.thread.clientHeight < 160;
+
+// Agrupa as chamadas de ferramenta de um trecho da conversa num bloco "Atividade" que abre e fecha.
+function renderThread(forceScroll = false) {
   const conv = current();
+  const stick = forceScroll || nearBottom();
   els.welcome.hidden = Boolean(conv?.messages.length);
   if (!conv) {
     els.messages.innerHTML = "";
     return;
   }
   const results = new Map(conv.messages.filter((m) => m.role === "tool").map((m) => [m.tool_call_id, m]));
+  const run = runOf(conv.id);
   const html = [];
-  for (const m of conv.messages) {
-    if (m.role === "user") html.push(`<div class="msg user"><div class="bubble">${escapeHtml(m.content)}</div></div>`);
-    else if (m.role === "assistant") {
-      if (m.content?.trim()) html.push(`<div class="msg assistant"><div class="prose">${renderMarkdown(m.content)}</div></div>`);
-      for (const call of m.tool_calls || []) html.push(toolCard(call, results.get(call.id)));
+  let group = null;
+  const flush = () => {
+    if (group) html.push(activity(group, conv, results));
+    group = null;
+  };
+  conv.messages.forEach((m, i) => {
+    if (m.role === "user") {
+      flush();
+      html.push(`<div class="msg user"><div class="bubble">${escapeHtml(m.content)}</div></div>`);
+    } else if (m.role === "assistant") {
+      const hasCalls = m.tool_calls?.length;
+      if (m.content?.trim()) {
+        if (hasCalls) {
+          group ||= { id: `g${i}`, calls: [], notes: [] };
+          group.notes.push(m.content);
+        } else {
+          flush();
+          html.push(answer(m.content, i));
+        }
+      }
+      if (hasCalls) {
+        group ||= { id: `g${i}`, calls: [], notes: [] };
+        group.calls.push(...m.tool_calls);
+      }
     } else if (m.role === "note") {
-      html.push(`<div class="note ${m.kind || ""}">${escapeHtml(m.content)}</div>`);
+      flush();
+      html.push(`<div class="note ${m.kind || ""}">${m.kind === "error" ? icon("warn") : ""}<span>${escapeHtml(m.content)}</span></div>`);
     }
-  }
-  if (state.running?.convId === conv.id && state.running.thinking) html.push(`<div class="msg assistant"><span class="shimmer">${escapeHtml(state.running.thinking)}</span></div>`);
+  });
+  flush();
+  const awaiting = Object.values(state.calls).some((x) => x.pending && x.conv === conv.id);
+  if (run && !run.aborted && !awaiting) html.push(`<div class="msg assistant"><div class="avatar-orb"></div><div class="typing"><span></span><span></span><span></span><em>${escapeHtml(run.status || "Pensando")}</em></div></div>`);
   els.messages.innerHTML = html.join("");
-  els.thread.scrollTop = els.thread.scrollHeight;
+  if (stick) els.thread.scrollTop = els.thread.scrollHeight;
 }
 
-function toolCard(call, result) {
-  const ui = state.ui[call.id] || {};
-  const status = result ? (result.is_error ? (ui.denied ? "negada" : "erro") : "concluída") : ui.status || "aguardando";
-  const actions =
-    !result && ui.pending
-      ? `<div class="approve">
-          <p>${ui.fresh ? "⚠️ Este comando pode alterar o sistema. Aprovar só esta vez?" : `Permitir que o agente use <b>${escapeHtml(toolLabel(call.name))}</b>? Depois de permitir, ela fica liberada.`}</p>
-          <button class="btn primary small" data-approve="${call.id}">${ui.fresh ? "Permitir esta vez" : "Permitir"}</button>
-          <button class="btn ghost small" data-deny="${call.id}">Negar</button></div>`
-      : "";
-  const output = result ? `<details><summary>Ver resultado</summary><pre>${escapeHtml(result.content)}</pre></details>` : "";
-  return `<div class="tool ${status.replace(/\s/g, "-")}">
-      <div class="tool-head"><span class="tool-name">🛠 ${escapeHtml(toolLabel(call.name))}</span><span class="tool-status">${status}</span></div>
-      <div class="tool-args">${argsSummary(call.name, call.arguments)}</div>${actions}${output}</div>`;
+function answer(text, i) {
+  return `<div class="msg assistant"><div class="avatar-orb"></div><div class="answer">
+    <div class="prose">${renderMarkdown(text)}</div>
+    <div class="msg-actions"><button class="mini" data-copy-msg="${i}" title="Copiar resposta">${icon("copy")}<span>Copiar</span></button></div></div></div>`;
 }
 
-// Aprovações: cada pedido espera o clique do usuário.
-const waiting = new Map(); // call id → resolve(boolean)
-els.messages.addEventListener("click", (e) => {
+function activity(group, conv, results) {
+  const pending = group.calls.some((c) => state.calls[c.id]?.pending);
+  const running = group.calls.some((c) => !results.has(c.id) && !state.calls[c.id]?.pending) && runOf(conv.id);
+  const open = pending || state.openGroups.has(group.id);
+  const done = group.calls.filter((c) => results.has(c.id)).length;
+  const failed = group.calls.filter((c) => results.get(c.id)?.is_error).length;
+  const title = pending
+    ? "Aguardando sua aprovação"
+    : running
+      ? `Trabalhando… ${done}/${group.calls.length} ${group.calls.length === 1 ? "ação" : "ações"}`
+      : `${group.calls.length} ${group.calls.length === 1 ? "ação" : "ações"} no computador${failed ? ` · ${failed} não ${failed === 1 ? "concluída" : "concluídas"}` : ""}`;
+  const rows = group.calls.map((c) => step(c, results.get(c.id))).join("");
+  const notes = group.notes.map((n) => `<div class="act-note">${renderMarkdown(n)}</div>`).join("");
+  return `<div class="msg assistant"><div class="avatar-orb ${running || pending ? "busy" : ""}"></div>
+    <div class="activity ${open ? "open" : ""} ${pending ? "attention" : ""}">
+      <button class="act-head" data-group="${group.id}">
+        <span class="act-ic">${pending ? icon("hand") : running ? '<i class="spin"></i>' : icon("check")}</span>
+        <span class="act-title">${title}</span>
+        <span class="act-chev">${icon("chevron")}</span></button>
+      <div class="act-body">${notes}${rows}</div></div></div>`;
+}
+
+function step(call, result) {
+  const ui = state.calls[call.id] || {};
+  const status = result ? (result.is_error ? (ui.denied ? "denied" : "error") : "done") : ui.pending ? "pending" : "running";
+  const statusIcon = { done: icon("check"), error: icon("x"), denied: icon("x"), pending: icon("hand"), running: '<i class="spin"></i>' }[status];
+  const detail = callDetail(call.name, call.arguments);
+  const approve = ui.pending
+    ? `<div class="approve ${ui.risk === "catastrophic" ? "danger" : ""}">
+        <p>${ui.risk === "catastrophic" ? `${icon("warn")} <b>Ação de alto risco:</b> isto pode apagar dados ou danificar o sistema.` : ui.risk === "change" ? "Isto vai <b>alterar o seu computador</b>. Permitir?" : "Permitir esta ação?"}</p>
+        <div class="approve-btns"><button class="btn ${ui.risk === "catastrophic" ? "danger" : "primary"} small" data-approve="${call.id}">Permitir</button>
+        <button class="btn ghost small" data-deny="${call.id}">Negar</button></div></div>`
+    : "";
+  const output = result
+    ? `<details class="out" ${ui.open ? "open" : ""} data-out="${call.id}"><summary>${status === "denied" ? "Negada" : "Ver resultado"}</summary>
+        <div class="out-wrap"><button class="mini copy-out" data-copy-out="${call.id}" title="Copiar">${icon("copy")}</button><pre>${escapeHtml(result.content)}</pre></div></details>`
+    : "";
+  return `<div class="step ${status}">
+      <span class="step-ic">${icon(call.name)}</span>
+      <div class="step-main"><div class="step-top"><b>${escapeHtml(toolLabel(call.name))}</b><span class="step-status">${statusIcon}</span></div>
+        ${detail ? `<code class="step-detail">${escapeHtml(detail)}</code>` : ""}${approve}${output}</div></div>`;
+}
+
+els.messages.addEventListener("click", async (e) => {
+  const head = e.target.closest("[data-group]");
+  if (head) {
+    const id = head.dataset.group;
+    state.openGroups.has(id) ? state.openGroups.delete(id) : state.openGroups.add(id);
+    head.parentElement.classList.toggle("open");
+    return;
+  }
   const a = e.target.closest("[data-approve]");
   const d = e.target.closest("[data-deny]");
   const id = a?.dataset.approve || d?.dataset.deny;
-  if (!id || !waiting.has(id)) return;
-  waiting.get(id)(Boolean(a));
-  waiting.delete(id);
+  if (id && waiting.has(id)) {
+    waiting.get(id)(Boolean(a));
+    waiting.delete(id);
+    return;
+  }
+  const cm = e.target.closest("[data-copy-msg]");
+  if (cm) {
+    const m = current()?.messages[Number(cm.dataset.copyMsg)];
+    if (m) await copy(m.content, cm);
+  }
+  const co = e.target.closest("[data-copy-out]");
+  if (co) {
+    const r = current()?.messages.find((m) => m.role === "tool" && m.tool_call_id === co.dataset.copyOut);
+    if (r) await copy(r.content, co);
+  }
+  const cc = e.target.closest(".code-copy");
+  if (cc) await copy(cc.parentElement.querySelector("code").textContent, cc);
 });
+els.messages.addEventListener("toggle", (e) => {
+  const d = e.target.closest?.("[data-out]");
+  if (d) state.calls[d.dataset.out] = { ...(state.calls[d.dataset.out] || {}), open: d.open };
+}, true);
+
+async function copy(text, btn) {
+  await navigator.clipboard.writeText(text).catch(() => {});
+  btn.classList.add("copied");
+  setTimeout(() => btn.classList.remove("copied"), 1200);
+}
+
+// ---------------- Aprovações ----------------
+
+const waiting = new Map(); // id da chamada → resolve(boolean)
+
+async function needsApproval(call) {
+  const risk = await window.kira.riskLevel(call.name, call.arguments);
+  if (risk === "catastrophic") return { ask: true, risk };
+  if (state.mode === "full") return { ask: false, risk };
+  if (state.mode === "ask_changes") return { ask: risk !== "read", risk };
+  return { ask: true, risk };
+}
 
 async function approve(conv, call, scheduled) {
-  const allowed = state.perms[call.name] === "allow";
-  const fresh = await window.kira.needsFreshApproval(call.name, call.arguments);
-  if (allowed && !fresh) return true;
-  if (scheduled) return false; // tarefa agendada: só o que já está liberado e nunca comandos que alteram o sistema
-  state.ui[call.id] = { pending: true, fresh };
-  if (state.currentId === conv.id) renderThread();
-  window.kira.notify("KIRA Agent precisa da sua aprovação", toolLabel(call.name));
+  const { ask, risk } = await needsApproval(call);
+  // Tarefas agendadas rodam sozinhas: só leitura, nada que altere o sistema.
+  if (scheduled) return risk === "read";
+  if (!ask) return true;
+  state.calls[call.id] = { pending: true, risk, conv: conv.id };
+  if (state.currentId !== conv.id) toast(`"${conv.title}" precisa da sua aprovação.`);
+  window.kira.notify("KIRA Agent precisa da sua aprovação", `${toolLabel(call.name)}${callDetail(call.name, call.arguments) ? `: ${callDetail(call.name, call.arguments)}` : ""}`);
+  refresh(conv);
   const ok = await new Promise((resolve) => waiting.set(call.id, resolve));
-  state.ui[call.id] = { status: ok ? "executando" : "negada", denied: !ok };
-  if (ok && !fresh) {
-    state.perms[call.name] = "allow";
-    store.set("perms", state.perms);
-  }
+  state.calls[call.id] = { denied: !ok, conv: conv.id };
   return ok;
 }
 
 // ---------------- Ciclo do agente ----------------
 
-function setBusy(busy) {
-  els.send.textContent = busy ? "■" : "➤";
-  els.send.title = busy ? "Parar" : "Enviar";
+function refresh(conv) {
+  if (state.currentId === conv.id) renderThread();
+  renderConvList();
+  updateComposer();
+}
+
+function updateComposer() {
+  const run = state.currentId ? runOf(state.currentId) : null;
+  els.send.innerHTML = icon(run ? "stop" : "send");
+  els.send.title = run ? "Parar (Esc)" : "Enviar (Enter)";
+  els.send.classList.toggle("stop", Boolean(run));
+  els.send.disabled = !run && !els.input.value.trim();
+}
+
+function stopRun(convId) {
+  const run = runOf(convId);
+  if (!run) return;
+  run.aborted = true;
+  for (const [id, x] of Object.entries(state.calls)) {
+    if (x.conv === convId && waiting.has(id)) {
+      waiting.get(id)(false);
+      waiting.delete(id);
+    }
+  }
 }
 
 async function runAgent(conv, { scheduled = false, model } = {}) {
-  const run = { convId: conv.id, aborted: false, thinking: "Pensando…" };
-  if (!scheduled) {
-    state.running = run;
-    setBusy(true);
-    renderConvList();
-  }
+  const run = { aborted: false, status: "Pensando" };
+  state.runs.set(conv.id, run);
   const touch = () => {
     conv.updatedAt = Date.now();
     saveConvs();
-    if (state.currentId === conv.id) renderThread();
+    refresh(conv);
   };
   try {
     for (let step = 0; step < MAX_STEPS && !run.aborted; step++) {
+      run.status = step ? "Analisando os resultados" : "Pensando";
       touch();
       const res = await api("/api/agent/step", {
         model: model || els.model.value,
@@ -339,43 +568,40 @@ async function runAgent(conv, { scheduled = false, model } = {}) {
       if (!res.tool_calls?.length) break;
       for (const call of res.tool_calls) {
         if (run.aborted) break;
-        run.thinking = "";
+        run.status = toolLabel(call.name);
         touch();
         const ok = await approve(conv, call, scheduled);
         let result;
         if (!ok) {
-          result = { ok: false, output: scheduled ? "Ferramenta não liberada para tarefas agendadas." : "O usuário negou esta ferramenta." };
+          result = {
+            ok: false,
+            output: scheduled ? "Ação não permitida em tarefas agendadas (só leitura)." : "O usuário negou esta ação.",
+          };
         } else {
-          state.ui[call.id] = { status: "executando" };
+          state.calls[call.id] = { conv: conv.id };
           touch();
           result = await window.kira.runTool(call.name, call.arguments);
         }
         conv.messages.push({ role: "tool", tool_call_id: call.id, name: call.name, content: result.output, is_error: !result.ok });
       }
-      run.thinking = "Analisando…";
     }
-    if (run.aborted) conv.messages.push({ role: "note", content: "Agente interrompido." });
+    if (run.aborted) conv.messages.push({ role: "note", content: "Você interrompeu o agente." });
   } catch (err) {
     const data = err.data || {};
     const when = data.retryAt ? ` Tente de novo às ${new Date(data.retryAt).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}.` : "";
     conv.messages.push({ role: "note", kind: "error", content: `${err.message}${when}` });
   } finally {
-    run.thinking = "";
-    if (!scheduled) {
-      state.running = null;
-      setBusy(false);
-    }
+    state.runs.delete(conv.id);
     touch();
-    renderConvList();
   }
   const last = [...conv.messages].reverse().find((m) => m.role === "assistant" && m.content?.trim());
   return last?.content || "";
 }
 
 async function sendMessage(text) {
-  if (state.running) return;
-  if (!els.model.value) return toast("Nenhum modelo disponível. Configure no painel do KIRA.", "error");
+  if (!els.model.value) return toast("Nenhum modelo disponível. Configure um modelo no painel do KIRA.", "error");
   let conv = current();
+  if (conv && runOf(conv.id)) return;
   if (!conv) {
     conv = { id: uid(), title: text.replace(/\s+/g, " ").slice(0, 60), messages: [], createdAt: Date.now(), updatedAt: Date.now() };
     state.convs.unshift(conv);
@@ -383,16 +609,13 @@ async function sendMessage(text) {
     els.convTitle.textContent = conv.title;
   }
   conv.messages.push({ role: "user", content: text });
+  renderThread(true);
   await runAgent(conv);
 }
 
 els.composer.addEventListener("submit", (e) => {
   e.preventDefault();
-  if (state.running) {
-    state.running.aborted = true;
-    for (const [id, resolve] of waiting) (resolve(false), waiting.delete(id));
-    return;
-  }
+  if (state.currentId && runOf(state.currentId)) return stopRun(state.currentId);
   const text = els.input.value.trim();
   if (!text) return;
   els.input.value = "";
@@ -402,7 +625,10 @@ els.composer.addEventListener("submit", (e) => {
 
 function autosize() {
   els.input.style.height = "auto";
-  els.input.style.height = `${Math.min(els.input.scrollHeight, 220)}px`;
+  const h = Math.min(els.input.scrollHeight, 240);
+  els.input.style.height = `${h}px`;
+  els.input.classList.toggle("scrolling", els.input.scrollHeight > 240);
+  updateComposer();
 }
 els.input.addEventListener("input", autosize);
 els.input.addEventListener("keydown", (e) => {
@@ -412,77 +638,82 @@ els.input.addEventListener("keydown", (e) => {
   }
 });
 
+document.addEventListener("keydown", (e) => {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "n") {
+    e.preventDefault();
+    newConv();
+  } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+    e.preventDefault();
+    els.search.focus();
+  } else if (e.key === "Escape" && state.currentId && runOf(state.currentId) && !els.settings.open) {
+    stopRun(state.currentId);
+  }
+});
+
 const STARTERS = [
-  "Por que meu computador está lento? Investigue e me diga o que fazer.",
-  "Faça uma checagem de segurança: portas abertas, programas suspeitos e atualizações.",
-  "Quanto espaço tenho em disco e o que está ocupando mais?",
-  "Toda segunda às 9h, faça uma checagem de segurança e me mande um resumo.",
+  { icon: "list_processes", title: "Computador lento", text: "Por que meu computador está lento? Investigue e me diga o que fazer." },
+  { icon: "shield", title: "Checagem de segurança", text: "Faça uma checagem de segurança: portas abertas, programas suspeitos, firewall e atualizações." },
+  { icon: "list_directory", title: "Espaço em disco", text: "Quanto espaço tenho em disco e o que está ocupando mais?" },
+  { icon: "clock", title: "Agendar verificação", text: "Toda segunda às 9h, faça uma checagem de segurança e me mande um resumo." },
 ];
-els.starters.innerHTML = STARTERS.map((s, i) => `<button class="starter" data-s="${i}">${escapeHtml(s)}</button>`).join("");
+els.starters.innerHTML = STARTERS.map(
+  (s, i) => `<button class="starter" data-s="${i}" style="--i:${i}"><span class="starter-ic">${icon(s.icon)}</span><b>${s.title}</b><small>${escapeHtml(s.text)}</small></button>`,
+).join("");
 els.starters.addEventListener("click", (e) => {
   const b = e.target.closest("[data-s]");
-  if (b) sendMessage(STARTERS[Number(b.dataset.s)]);
+  if (b) sendMessage(STARTERS[Number(b.dataset.s)].text);
 });
 
-// ---------------- Painéis: tarefas e permissões ----------------
+// ---------------- Configurações (permissões, tarefas, conta) ----------------
 
+function openSettings(tab = "perms") {
+  els.settings.querySelectorAll("[data-tab]").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
+  els.settings.querySelectorAll("[data-pane]").forEach((p) => (p.hidden = p.dataset.pane !== tab));
+  if (tab === "tasks") renderTasks();
+  if (!els.settings.open) els.settings.showModal();
+}
 document.addEventListener("click", (e) => {
-  const open = e.target.closest("[data-panel]");
-  if (open) {
-    const panel = $(`#panel-${open.dataset.panel}`);
-    panel.hidden = false;
-    if (open.dataset.panel === "tasks") renderTasks();
-    if (open.dataset.panel === "perms") renderPerms();
-  }
-  if (e.target.closest("[data-close]") || e.target.classList.contains("panel")) e.target.closest(".panel").hidden = true;
+  const open = e.target.closest("[data-settings]");
+  if (open) openSettings(open.dataset.settings);
+  const tab = e.target.closest("[data-tab]");
+  if (tab) openSettings(tab.dataset.tab);
+  if (e.target.closest("[data-close]") || e.target === els.settings) els.settings.close();
 });
 
-const FREQ = { daily: "todo dia", weekly: "toda semana", interval: "a cada" };
 const WEEK = ["domingo", "segunda", "terça", "quarta", "quinta", "sexta", "sábado"];
-
 async function renderTasks() {
   const list = await window.kira.schedules.list();
   els.taskCount.textContent = list.length ? String(list.length) : "";
   els.taskList.innerHTML = list.length
     ? list
         .map((t) => {
-          const when = t.frequency === "interval" ? `a cada ${t.every_minutes} min` : t.frequency === "weekly" ? `toda ${WEEK[t.weekday]} às ${t.time}` : `${FREQ.daily} às ${t.time}`;
-          return `<div class="task"><div><b>${escapeHtml(t.name)}</b> <span class="muted small">${escapeHtml(when)}</span>
-            <p class="small">${escapeHtml(t.prompt)}</p>
-            <p class="muted small">Próxima: ${new Date(t.nextRun).toLocaleString("pt-BR")}${t.lastRun ? ` · última: ${new Date(t.lastRun).toLocaleString("pt-BR")}` : ""}</p></div>
-            <div class="task-actions"><button class="btn ghost small" data-run="${t.id}">Rodar agora</button><button class="btn ghost small" data-rm="${t.id}">Remover</button></div></div>`;
+          const when = t.frequency === "interval" ? `a cada ${t.every_minutes} min` : t.frequency === "weekly" ? `toda ${WEEK[t.weekday]} às ${t.time}` : `todo dia às ${t.time}`;
+          return `<div class="task"><span class="task-ic">${icon("clock")}</span><div class="task-main"><b>${escapeHtml(t.name)}</b><small>${escapeHtml(when)} · próxima: ${new Date(t.nextRun).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" })}</small>
+            <p>${escapeHtml(t.prompt)}</p>${t.lastSummary ? `<p class="task-last">Última: ${escapeHtml(t.lastSummary)}</p>` : ""}</div>
+            <div class="task-actions"><button class="icon-btn" data-run="${t.id}" title="Rodar agora">${icon("play")}</button><button class="icon-btn" data-rm="${t.id}" title="Remover">${icon("trash")}</button></div></div>`;
         })
         .join("")
-    : `<p class="muted">Nenhuma tarefa agendada.</p>`;
+    : `<div class="empty-card">${icon("clock")}<b>Nenhuma tarefa agendada</b><span>Peça no chat, por exemplo: "todo dia às 8h veja se o disco passou de 90%".</span></div>`;
 }
 els.taskList.addEventListener("click", async (e) => {
   const run = e.target.closest("[data-run]");
   const rm = e.target.closest("[data-rm]");
-  if (run) (await window.kira.schedules.runNow(run.dataset.run), toast("Tarefa iniciada."));
-  if (rm && confirm("Remover esta tarefa?")) (await window.kira.schedules.remove(rm.dataset.rm), renderTasks());
-});
-
-function renderPerms() {
-  els.permList.innerHTML = state.info.catalog
-    .map(
-      (t) => `<label class="perm"><span>${escapeHtml(t.label)}${t.readOnly ? "" : ' <span class="muted small">(pode alterar o sistema)</span>'}</span>
-        <input type="checkbox" data-perm="${t.name}" ${state.perms[t.name] === "allow" ? "checked" : ""} /></label>`,
-    )
-    .join("");
-}
-els.permList.addEventListener("change", (e) => {
-  const box = e.target.closest("[data-perm]");
-  if (!box) return;
-  if (box.checked) state.perms[box.dataset.perm] = "allow";
-  else delete state.perms[box.dataset.perm];
-  store.set("perms", state.perms);
+  if (run) {
+    await window.kira.schedules.runNow(run.dataset.run);
+    els.settings.close();
+    toast("Tarefa iniciada.");
+  }
+  if (rm && confirm("Remover esta tarefa?")) {
+    await window.kira.schedules.remove(rm.dataset.rm);
+    renderTasks();
+  }
 });
 
 // Execução agendada: roda numa conversa própria, sem interação.
 window.kira.schedules.onRun(async (task) => {
   const conv = {
     id: uid(),
-    title: `⏱ ${task.name} — ${new Date().toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" })}`,
+    title: `${task.name} · ${new Date().toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" })}`,
     messages: [{ role: "user", content: task.prompt }],
     createdAt: Date.now(),
     updatedAt: Date.now(),
@@ -491,30 +722,52 @@ window.kira.schedules.onRun(async (task) => {
   state.convs.unshift(conv);
   renderConvList();
   const summary = await runAgent(conv, { scheduled: true, model: task.model || els.model.value });
-  window.kira.schedules.done(task.id, summary.replace(/[#*`]/g, "").slice(0, 300));
+  window.kira.schedules.done(task.id, summary.replace(/[#*`>_-]/g, "").replace(/\s+/g, " ").trim().slice(0, 300));
 });
 window.kira.schedules.onChanged(renderTasks);
 
 // ---------------- Início ----------------
 
+function renderAccount() {
+  const user = state.session?.user;
+  const name = user?.user_metadata?.name || (user?.email || "Você").split("@")[0];
+  const email = user?.email || "Login desligado no servidor";
+  for (const id of ["#account-name", "#account-name-2"]) $(id).textContent = name;
+  for (const id of ["#account-email", "#account-email-2"]) $(id).textContent = email;
+  for (const id of ["#avatar", "#avatar-big"]) $(id).textContent = name.slice(0, 1).toUpperCase();
+  $("#version").textContent = `KIRA Agent ${state.info.version} · ${{ win32: "Windows", darwin: "macOS", linux: "Linux" }[state.info.platform] || state.info.platform}`;
+}
+
 async function enterApp() {
   els.auth.hidden = true;
   els.app.hidden = false;
-  els.accountEmail.textContent = state.session?.user?.email || "";
+  renderAccount();
+  renderMode();
   await loadModels();
-  renderConvList();
   newConv();
   renderTasks();
 }
 
 (async () => {
+  hydrateIcons();
   state.info = await window.kira.info();
+  // Conversas que ficaram no meio quando o app foi fechado: fecha as ações sem resultado.
+  for (const c of state.convs) {
+    const answered = new Set(c.messages.filter((m) => m.role === "tool").map((m) => m.tool_call_id));
+    const fixed = [];
+    for (const m of c.messages) {
+      fixed.push(m);
+      for (const call of m.tool_calls || []) {
+        if (!answered.has(call.id)) fixed.push({ role: "tool", tool_call_id: call.id, name: call.name, content: "Interrompido (o app foi fechado).", is_error: true });
+      }
+    }
+    c.messages = fixed;
+  }
+  if (state.session) return enterApp();
   try {
-    const cfg = await authConfig();
-    state.authEnabled = cfg.enabled;
-    if (!cfg.enabled || state.session) return enterApp();
+    if (!(await authConfig()).enabled) return enterApp();
   } catch {
-    if (state.session) return enterApp();
+    // mostra o login; o erro aparece ao tentar entrar
   }
   showAuth();
 })();

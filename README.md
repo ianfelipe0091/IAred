@@ -77,7 +77,8 @@ A pasta `agent/` tem o **KIRA Agent**, um app (Electron) para Windows, macOS e L
 
 - **Modelos e tokens continuam no servidor:** o app chama `/api/agent/step`, que usa os modelos do painel (formato da OpenAI ou da Anthropic, com *tool calling*) e as mesmas instruções, personalização e limites de uso.
 - **Ferramentas:** informações do sistema, processos, portas e conexões, logs do sistema, listar, ler e procurar arquivos, executar comandos e agendar tarefas.
-- **Permissões:** cada ferramenta pede aprovação na primeira vez e depois fica liberada (dá para revogar em Permissões). Comandos que alteram o sistema (instalar, apagar, encerrar processos, redirecionar saída…) pedem aprovação toda vez.
+- **Permissões, como no ChatGPT:** três modos, escolhidos em Configurações ou no botão do topo. **Acesso completo** (padrão): o agente age sem perguntar. **Perguntar antes de alterar**: investiga sozinho e pede aprovação antes de mudar o computador. **Perguntar sempre**: aprovação em cada ação. Em qualquer modo, ações que podem destruir o sistema (formatar disco, apagar tudo) pedem confirmação.
+- **Várias conversas ao mesmo tempo**, cada uma com o próprio andamento; as ações do agente aparecem agrupadas num bloco que abre e fecha, com o resultado de cada passo.
 - **Tarefas agendadas:** diária, semanal ou por intervalo. Rodam com o app na bandeja, só com ferramentas já liberadas e nunca com comandos que alteram o sistema; o relatório fica no histórico e aparece como notificação.
 - **Segurança do app:** a interface não acessa o Node (contextIsolation e sandbox); as chamadas de rede saem pelo processo principal, só para HTTPS; a CSP bloqueia conexões diretas da página.
 

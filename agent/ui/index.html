@@ -11,74 +11,105 @@
   <!-- Login -->
   <section class="auth" id="auth" hidden>
     <form class="auth-card" id="auth-form" novalidate>
-      <img class="logo" src="logo.svg" alt="" width="44" height="44" />
+      <div class="auth-mark"><img src="logo.svg" alt="" width="52" height="52" /></div>
       <h1>KIRA Agent</h1>
-      <p class="muted">Entre com a sua conta do KIRA.</p>
-      <label for="auth-email">Email</label>
-      <input id="auth-email" type="email" autocomplete="email" required />
-      <label for="auth-password">Senha</label>
-      <input id="auth-password" type="password" autocomplete="current-password" required />
-      <details class="adv">
-        <summary>Servidor</summary>
-        <input id="auth-server" type="url" spellcheck="false" />
-      </details>
+      <p class="auth-sub">Sua IA de cibersegurança, agora agindo no seu computador.</p>
+      <label class="field">
+        <span>Email</span>
+        <input id="auth-email" type="email" autocomplete="email" placeholder="voce@email.com" required />
+      </label>
+      <label class="field">
+        <span>Senha</span>
+        <input id="auth-password" type="password" autocomplete="current-password" placeholder="Sua senha do KIRA" required />
+      </label>
       <p class="status" id="auth-status"></p>
       <button class="btn primary wide" id="auth-submit" type="submit">Entrar</button>
+      <p class="auth-foot">Ainda não tem conta? <button type="button" class="link" id="auth-signup">Crie no site do KIRA</button></p>
     </form>
   </section>
 
   <div class="app" id="app" hidden>
     <aside class="side">
-      <div class="brand"><img class="logo" src="logo.svg" alt="" width="28" height="28" /><b>KIRA</b><span class="tag">Agent</span></div>
-      <button class="side-btn primary" id="new-chat">+ Nova conversa</button>
+      <div class="side-head">
+        <div class="brand"><img src="logo.svg" alt="" width="26" height="26" /><b>KIRA</b><span class="tag">Agent</span></div>
+        <button class="icon-btn" id="new-chat" title="Nova conversa (Ctrl+N)" data-icon="compose"></button>
+      </div>
+      <label class="search"><span data-icon="search"></span><input id="search" type="search" placeholder="Buscar conversas" /></label>
       <nav class="side-list" id="conv-list"></nav>
       <div class="side-foot">
-        <button class="side-btn" data-panel="tasks">⏱ Tarefas agendadas <span class="count" id="task-count"></span></button>
-        <button class="side-btn" data-panel="perms">🔒 Permissões</button>
-        <div class="account"><span id="account-email"></span><button class="link" id="sign-out">Sair</button></div>
+        <button class="side-btn" data-settings="tasks"><span data-icon="clock"></span>Tarefas agendadas<span class="badge" id="task-count"></span></button>
+        <button class="side-btn" data-settings="perms"><span data-icon="settings"></span>Configurações</button>
+        <div class="me"><span class="avatar" id="avatar">K</span><span class="me-text"><b id="account-name"></b><small id="account-email"></small></span></div>
       </div>
     </aside>
 
     <main class="main">
       <header class="top">
-        <h2 id="conv-title">Nova conversa</h2>
-        <select id="model" title="Modelo de IA"></select>
+        <h2 id="conv-title" title="Clique duas vezes para renomear">Nova conversa</h2>
+        <div class="top-actions">
+          <button class="chip" id="mode-chip" title="Nível de acesso do agente"></button>
+          <label class="chip select-chip" title="Modelo de IA"><span class="model-ic" data-icon="sparkle"></span><select id="model"></select></label>
+        </div>
       </header>
 
       <section class="thread" id="thread">
         <div class="welcome" id="welcome">
-          <div class="orb"></div>
-          <h1>O que você quer que eu verifique no seu computador?</h1>
-          <p class="muted">Eu investigo usando ferramentas no seu computador. Cada ferramenta pede sua aprovação na primeira vez.</p>
+          <div class="orb"><span></span></div>
+          <h1 id="greeting">Olá</h1>
+          <p class="welcome-sub">O que você quer que eu verifique ou resolva no seu computador?</p>
           <div class="starters" id="starters"></div>
         </div>
-        <div id="messages"></div>
+        <div class="messages" id="messages"></div>
       </section>
 
-      <form class="composer" id="composer">
-        <textarea id="input" rows="1" placeholder="Ex.: Por que meu computador está lento?"></textarea>
-        <button class="send" id="send" type="submit" title="Enviar">➤</button>
-      </form>
+      <div class="dock">
+        <form class="composer" id="composer">
+          <textarea id="input" rows="1" placeholder="Pergunte ou peça uma tarefa… (Shift+Enter quebra linha)"></textarea>
+          <button class="send" id="send" type="submit" title="Enviar (Enter)"></button>
+        </form>
+        <p class="dock-hint" id="dock-hint"></p>
+      </div>
     </main>
-
-    <!-- Painéis -->
-    <div class="panel" id="panel-tasks" hidden>
-      <div class="panel-card">
-        <header><h3>Tarefas agendadas</h3><button class="icon" data-close>✕</button></header>
-        <p class="muted">Rodam sozinhas enquanto o KIRA Agent estiver aberto (ele fica na bandeja do sistema). Só usam ferramentas já liberadas e nunca rodam comandos que alteram o sistema. Para criar, peça no chat, por exemplo: "toda segunda às 9h faça uma checagem de segurança".</p>
-        <div id="task-list"></div>
-      </div>
-    </div>
-    <div class="panel" id="panel-perms" hidden>
-      <div class="panel-card">
-        <header><h3>Permissões</h3><button class="icon" data-close>✕</button></header>
-        <p class="muted">Ferramentas que você liberou ficam ativas sem perguntar de novo. Comandos que alteram o sistema (instalar, apagar, encerrar processos…) pedem aprovação toda vez.</p>
-        <div id="perm-list"></div>
-      </div>
-    </div>
   </div>
 
-  <div class="toasts" id="toasts"></div>
+  <!-- Configurações -->
+  <dialog class="modal" id="settings">
+    <div class="modal-card">
+      <header class="modal-head">
+        <div class="tabs" role="tablist">
+          <button role="tab" data-tab="perms">Permissões</button>
+          <button role="tab" data-tab="tasks">Tarefas agendadas</button>
+          <button role="tab" data-tab="account">Conta</button>
+        </div>
+        <button class="icon-btn" data-close title="Fechar" data-icon="x"></button>
+      </header>
+
+      <section class="tab" data-pane="perms">
+        <p class="pane-lead">Escolha quanto o agente pode fazer sem perguntar. Vale para todas as conversas.</p>
+        <div class="modes" id="modes"></div>
+        <p class="hint">Em qualquer modo, ações que podem destruir o sistema (formatar disco, apagar tudo) sempre pedem confirmação. Tarefas agendadas rodam sozinhas e nunca alteram o sistema.</p>
+      </section>
+
+      <section class="tab" data-pane="tasks" hidden>
+        <p class="pane-lead">Rodam sozinhas enquanto o KIRA Agent estiver aberto (ele fica na bandeja do sistema). Para criar, peça no chat: <i>"toda segunda às 9h faça uma checagem de segurança"</i>.</p>
+        <div id="task-list"></div>
+      </section>
+
+      <section class="tab" data-pane="account" hidden>
+        <div class="account-card">
+          <span class="avatar big" id="avatar-big">K</span>
+          <div><b id="account-name-2"></b><small id="account-email-2"></small></div>
+        </div>
+        <div class="account-actions">
+          <button class="btn ghost" id="open-site">Abrir o KIRA na web</button>
+          <button class="btn ghost danger" id="sign-out"><span data-icon="logout"></span>Sair</button>
+        </div>
+        <p class="hint" id="version"></p>
+      </section>
+    </div>
+  </dialog>
+
+  <div class="toasts" id="toasts" aria-live="polite"></div>
   <script type="module" src="app.js"></script>
 </body>
 </html>
