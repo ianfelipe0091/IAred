@@ -96,6 +96,11 @@
         <p class="pane-lead">Escolha quanto o agente pode fazer sem perguntar. Vale para todas as conversas.</p>
         <div class="modes" id="modes"></div>
         <p class="hint">Em qualquer modo, ações que podem destruir o sistema (formatar disco, apagar tudo) sempre pedem confirmação. Tarefas agendadas rodam sozinhas e nunca alteram o sistema.</p>
+        <button class="opt-row" id="web-toggle" type="button" role="switch">
+          <span class="opt-ic" data-icon="fetch_url"></span>
+          <span class="opt-text"><b>Acesso à web</b><small>Deixa o agente abrir URLs, ler o front-end e reproduzir requisições autenticadas (GET/POST com cabeçalhos, cookies e JSON). Requisições que enviam dados seguem o modo acima.</small></span>
+          <span class="switch"><i></i></span>
+        </button>
       </section>
 
       <section class="tab" data-pane="tasks" hidden>

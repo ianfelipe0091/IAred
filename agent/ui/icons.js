@@ -42,6 +42,8 @@ const ICONS = {
   search_files: s('<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>'),
   run_command: s('<rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3 3-3 3M13 15h4"/>'),
   schedule_task: s('<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>'),
+  fetch_url: s('<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>'),
+  http_request: s('<path d="M4 8h13l-3-3M20 16H7l3 3"/>'),
   list_scheduled_tasks: s('<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>'),
   delete_scheduled_task: s('<path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6"/>'),
 };

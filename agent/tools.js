@@ -46,6 +46,71 @@ const CHANGES_SYSTEM =
 const CATASTROPHIC =
   /\b(mkfs|fdisk|parted|wipefs|diskpart|clear-disk|initialize-disk|remove-partition|bcdedit)\b|\bformat(\.com)?\s+[a-z]:|\brm\s+(-[a-z]*\s+)*-?[a-z]*r[a-z]*f?[a-z]*\s+(\/|~|\$home|\/\*|c:\\?)(\s|$)|\bdd\b[^|]*\bof=\/dev\/|remove-item\s+.*-recurse.*\s(c:\\?|\$env:systemroot|\/)(\s|$)|:\(\)\s*\{\s*:\|:&\s*\};:/i;
 
+// ---------------- Acesso à web ----------------
+// Baixa uma URL com limite de tamanho e tempo. Roda no processo principal (Node), sem a CSP da página.
+const WEB_MAX = 48_000; // caracteres devolvidos ao modelo (o arquivo inteiro vai em save_to)
+const clipWeb = (text) => {
+  const s = String(text ?? "");
+  return s.length > WEB_MAX ? `${s.slice(0, WEB_MAX)}\n[… ${s.length - WEB_MAX} caracteres omitidos. Para o conteúdo completo, use save_to e depois read_file/search_files. …]` : s;
+};
+
+function buildHeaders(headers, cookies) {
+  const h = { "user-agent": "KIRA-Agent" };
+  if (headers && typeof headers === "object") for (const [k, v] of Object.entries(headers)) if (v != null) h[String(k)] = String(v);
+  if (cookies) {
+    const c = typeof cookies === "string" ? cookies : Object.entries(cookies).map(([k, v]) => `${k}=${v}`).join("; ");
+    if (c) h.cookie = c;
+  }
+  return h;
+}
+
+async function webFetch(url, { method = "GET", headers, cookies, body, maxBytes = 3 * 1024 * 1024, timeout = 60_000 } = {}) {
+  let u;
+  try {
+    u = new URL(String(url));
+  } catch {
+    throw new Error("URL inválida. Use http:// ou https://.");
+  }
+  if (!/^https?:$/.test(u.protocol)) throw new Error("Só http:// e https:// são aceitos.");
+  const res = await fetch(u, { method, headers: buildHeaders(headers, cookies), body, redirect: "follow", signal: AbortSignal.timeout(Math.min(timeout, 180_000)) });
+  const reader = res.body?.getReader();
+  const chunks = [];
+  let total = 0;
+  let truncated = false;
+  while (reader) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    const take = Math.min(value.length, maxBytes - total);
+    if (take > 0) chunks.push(Buffer.from(value.subarray(0, take)));
+    total += value.length;
+    if (total >= maxBytes) {
+      truncated = true;
+      await reader.cancel().catch(() => {});
+      break;
+    }
+  }
+  return { res, buf: Buffer.concat(chunks), bytes: total, truncated, finalUrl: res.url || u.href };
+}
+
+// HTML → texto legível (tira scripts, estilos e tags).
+const htmlToText = (html) =>
+  String(html)
+    .replace(/<script[\s\S]*?<\/script>/gi, " ")
+    .replace(/<style[\s\S]*?<\/style>/gi, " ")
+    .replace(/<!--[\s\S]*?-->/g, " ")
+    .replace(/<br\s*\/?>/gi, "\n")
+    .replace(/<\/(p|div|li|tr|h[1-6]|section|article|header|footer)>/gi, "\n")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&nbsp;/g, " ")
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/[ \t]+/g, " ")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+
 const tools = [
   {
     name: "system_info",
@@ -217,6 +282,90 @@ const tools = [
     },
   },
   {
+    name: "fetch_url",
+    description:
+      "Abre uma URL (http/https) e devolve o conteúdo: HTML, JavaScript, JSON ou texto. Serve para ler páginas, baixar o bundle do front-end e inspecionar respostas. Segue redirecionamentos. Com as='text' devolve o texto legível (sem as tags HTML); com save_to salva o arquivo no computador para ler depois.",
+    parameters: {
+      type: "object",
+      properties: {
+        url: { type: "string", description: "Endereço http:// ou https://." },
+        as: { type: "string", enum: ["raw", "text"], description: "raw = conteúdo cru (padrão); text = só o texto legível, sem HTML." },
+        headers: { type: "object", additionalProperties: { type: "string" }, description: 'Cabeçalhos extras, ex.: { "Authorization": "Bearer …", "User-Agent": "…" }.' },
+        save_to: { type: "string", description: "Caminho para salvar o conteúdo (aceita ~). Bom para bundles grandes." },
+        max_kb: { type: "integer", minimum: 1, maximum: 51200, description: "Tamanho máximo a baixar em KB (padrão 3072)." },
+      },
+      required: ["url"],
+      additionalProperties: false,
+    },
+    readOnly: true,
+    risk: (a) => (a.save_to ? "change" : "read"),
+    label: "Abrir páginas e baixar arquivos da web",
+    async run({ url, as = "raw", headers, save_to, max_kb = 3072 }) {
+      const { res, buf, bytes, truncated, finalUrl } = await webFetch(url, { headers, maxBytes: Math.min(Number(max_kb) || 3072, 51200) * 1024 });
+      const type = res.headers.get("content-type") || "?";
+      const head = `${res.status} ${res.statusText} · ${type} · ${(bytes / 1024).toFixed(1)} KB${truncated ? " (truncado)" : ""}${finalUrl && finalUrl !== url ? `\nURL final: ${finalUrl}` : ""}`;
+      let saved = "";
+      if (save_to) {
+        const file = expandHome(save_to);
+        await fs.writeFile(file, buf);
+        saved = `\nSalvo em: ${file} (${(buf.length / 1024).toFixed(1)} KB)`;
+        if (as === "raw") return `${head}${saved}`;
+      }
+      const text = buf.toString("utf8");
+      return `${head}${saved}\n\n${clipWeb(as === "text" ? htmlToText(text) : text)}`;
+    },
+  },
+  {
+    name: "http_request",
+    description:
+      "Faz uma requisição HTTP com controle total: método (GET, POST, PUT, PATCH, DELETE…), cabeçalhos, cookies e corpo (texto ou JSON). Serve para reproduzir requisições autenticadas de uma API. Devolve o status, os cabeçalhos e o corpo da resposta.",
+    parameters: {
+      type: "object",
+      properties: {
+        url: { type: "string", description: "Endereço http:// ou https://." },
+        method: { type: "string", enum: ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"], description: "Padrão GET." },
+        headers: { type: "object", additionalProperties: { type: "string" }, description: 'Cabeçalhos, ex.: { "Authorization": "Bearer …" }.' },
+        cookies: { type: "object", additionalProperties: { type: "string" }, description: "Cookies como { nome: valor }." },
+        body: { type: "string", description: "Corpo cru da requisição." },
+        json: { type: "object", additionalProperties: true, description: "Corpo em JSON (define Content-Type: application/json)." },
+        save_to: { type: "string", description: "Salvar a resposta num arquivo (aceita ~)." },
+        max_kb: { type: "integer", minimum: 1, maximum: 51200, description: "Tamanho máximo da resposta em KB (padrão 3072)." },
+      },
+      required: ["url"],
+      additionalProperties: false,
+    },
+    readOnly: false,
+    risk: (a) => (["POST", "PUT", "PATCH", "DELETE"].includes(String(a.method || "GET").toUpperCase()) ? "change" : "read"),
+    label: "Fazer requisições HTTP (inclusive autenticadas)",
+    async run({ url, method = "GET", headers, cookies, body, json, save_to, max_kb = 3072 }) {
+      let b = body;
+      let h = headers;
+      if (json !== undefined) {
+        b = JSON.stringify(json);
+        h = { "content-type": "application/json", ...(headers || {}) };
+      }
+      const { res, buf, bytes, truncated, finalUrl } = await webFetch(url, {
+        method: String(method).toUpperCase(),
+        headers: h,
+        cookies,
+        body: b,
+        maxBytes: Math.min(Number(max_kb) || 3072, 51200) * 1024,
+      });
+      const resHeaders = [...res.headers.entries()].map(([k, v]) => `${k}: ${v}`).join("\n");
+      let saved = "";
+      if (save_to) {
+        const file = expandHome(save_to);
+        await fs.writeFile(file, buf);
+        saved = `\nSalvo em: ${file}`;
+      }
+      return [
+        `${res.status} ${res.statusText}${finalUrl && finalUrl !== url ? ` · URL final: ${finalUrl}` : ""} · ${(bytes / 1024).toFixed(1)} KB${truncated ? " (truncado)" : ""}`,
+        `--- cabeçalhos da resposta ---\n${resHeaders}`,
+        `--- corpo ---\n${clipWeb(buf.toString("utf8"))}${saved}`,
+      ].join("\n\n");
+    },
+  },
+  {
     name: "run_command",
     description: `Executa um comando no terminal do computador (${IS_WIN ? "PowerShell" : "shell padrão"}) e devolve a saída. Prefira comandos de leitura; comandos que alteram o sistema sempre pedem nova aprovação.`,
     parameters: {
@@ -296,6 +445,7 @@ function riskLevel(name, args = {}) {
     if (CATASTROPHIC.test(cmd)) return "catastrophic";
     return CHANGES_SYSTEM.test(cmd) ? "change" : "read";
   }
+  if (tool.risk) return tool.risk(args || {});
   return tool.readOnly ? "read" : "change";
 }
 

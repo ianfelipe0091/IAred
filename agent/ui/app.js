@@ -63,6 +63,7 @@ const state = {
   convs: store.get("convs", []),
   currentId: null,
   mode: store.get("mode", "full"),
+  web: store.get("web", true), // acesso à web (abrir URLs e fazer requisições)
   runs: new Map(), // conversa → { aborted, status }: várias conversas podem rodar ao mesmo tempo
   calls: {}, // id da chamada → { status, pending, risk, open }
   openGroups: new Set(),
@@ -244,7 +245,11 @@ els.model.addEventListener("change", () => {
   }
 });
 
+const WEB_TOOLS = new Set(["fetch_url", "http_request"]);
+const activeTools = () => (state.web ? state.info.tools : state.info.tools.filter((t) => !WEB_TOOLS.has(t.name)));
+
 function renderMode() {
+  $("#web-toggle")?.classList.toggle("on", state.web);
   els.modes.innerHTML = Object.entries(MODES)
     .map(
       ([key, v]) => `<button class="mode-card ${key === state.mode ? "active" : ""}" data-mode="${key}">
@@ -263,6 +268,13 @@ function setMode(mode) {
 els.modes.addEventListener("click", (e) => {
   const b = e.target.closest("[data-mode]");
   if (b) setMode(b.dataset.mode);
+});
+document.addEventListener("click", (e) => {
+  if (!e.target.closest("#web-toggle")) return;
+  state.web = !state.web;
+  store.set("web", state.web);
+  $("#web-toggle").classList.toggle("on", state.web);
+  toast(state.web ? "Acesso à web ligado." : "Acesso à web desligado.");
 });
 
 // Menu flutuante (acima do botão que o abriu), usado pelo nível de acesso e pelos atalhos.
@@ -455,6 +467,8 @@ const toolLabel = (name) => state.info?.catalog.find((t) => t.name === name)?.la
 
 function callDetail(name, args = {}) {
   if (name === "run_command") return args.command || "";
+  if (name === "fetch_url") return args.url || "";
+  if (name === "http_request") return `${String(args.method || "GET").toUpperCase()} ${args.url || ""}`.trim();
   if (args.path) return args.path + (args.name_contains ? ` · "${args.name_contains}"` : "");
   if (name === "list_processes") return args.sort_by === "memory" ? "por memória" : "por CPU";
   if (name === "read_logs") return args.errors_only ? "só erros e avisos" : "eventos recentes";
@@ -474,6 +488,8 @@ const VERBS = {
   read_file: "Leu o arquivo",
   search_files: "Procurou arquivos",
   run_command: "Executou",
+  fetch_url: "Abriu a página",
+  http_request: "Fez a requisição",
   schedule_task: "Agendou a tarefa",
   list_scheduled_tasks: "Listou as tarefas agendadas",
   delete_scheduled_task: "Removeu uma tarefa agendada",
@@ -483,13 +499,15 @@ const NOUNS = {
   list_directory: ["listou uma pasta", "listou %n pastas"],
   search_files: ["fez uma busca", "fez %n buscas"],
   run_command: ["executou um comando", "executou %n comandos"],
+  fetch_url: ["abriu uma página", "abriu %n páginas"],
+  http_request: ["fez uma requisição", "fez %n requisições"],
   read_logs: ["leu os logs", "leu os logs %n vezes"],
   list_processes: ["viu os processos", "viu os processos %n vezes"],
   network_connections: ["checou a rede", "checou a rede %n vezes"],
   system_info: ["verificou o sistema", "verificou o sistema %n vezes"],
   schedule_task: ["agendou uma tarefa", "agendou %n tarefas"],
 };
-const PENDING_VERBS = { run_command: "Quer executar", schedule_task: "Quer agendar", delete_scheduled_task: "Quer remover uma tarefa agendada" };
+const PENDING_VERBS = { run_command: "Quer executar", http_request: "Quer enviar a requisição", schedule_task: "Quer agendar", delete_scheduled_task: "Quer remover uma tarefa agendada" };
 const verbOf = (call, status = "done") =>
   call.invalid ? "Chamada inválida" : (status === "pending" && PENDING_VERBS[call.name]) || (status === "running" && call.name === "run_command" ? "Executando" : VERBS[call.name] || toolLabel(call.name));
 function summarize(calls) {
@@ -781,7 +799,7 @@ async function runAgent(conv, { scheduled = false, model } = {}) {
       const res = await api("/api/agent/step", {
         model: model || modelOf(conv),
         messages: conv.messages.filter((m) => m.role !== "note").map(({ thinking, feedback, ...m }) => m),
-        tools: state.info.tools,
+        tools: activeTools(),
         system: { platform: state.info.platform, release: state.info.release, arch: state.info.arch, shell: state.info.shell },
         timezone: TZ,
         scheduled,
