@@ -12,7 +12,7 @@ const els = {
   auth: $("#auth"), authForm: $("#auth-form"), authEmail: $("#auth-email"), authPassword: $("#auth-password"),
   authStatus: $("#auth-status"), authSubmit: $("#auth-submit"),
   app: $("#app"), convList: $("#conv-list"), search: $("#search"), convTitle: $("#conv-title"), model: $("#model"),
-  modeChip: $("#mode-chip"), thread: $("#thread"), welcome: $("#welcome"), greeting: $("#greeting"),
+  modelBtn: $("#model-btn"), modelLabel: $("#model-label"), thread: $("#thread"), welcome: $("#welcome"), greeting: $("#greeting"),
   messages: $("#messages"), starters: $("#starters"), composer: $("#composer"), input: $("#input"), send: $("#send"),
   main: $("#main"), plus: $("#plus"), menu: $("#menu"), settings: $("#settings"), modes: $("#modes"), taskList: $("#task-list"), taskCount: $("#task-count"),
 };
@@ -229,11 +229,13 @@ const modelOf = (conv) => (conv && hasModel(conv.model) ? conv.model : defaultMo
 function showModel() {
   const id = modelOf(current());
   if (id) els.model.value = id;
+  renderModelBtn();
 }
 
 els.model.addEventListener("change", () => {
   const conv = current();
   store.set("model", els.model.value); // vira o padrão das próximas conversas novas
+  renderModelBtn();
   if (conv) {
     conv.model = els.model.value;
     saveConvs();
@@ -243,9 +245,6 @@ els.model.addEventListener("change", () => {
 });
 
 function renderMode() {
-  const m = MODES[state.mode] || MODES.full;
-  els.modeChip.className = `pill mode-${state.mode}`;
-  els.modeChip.innerHTML = `${icon(m.icon)}<span>${m.label}</span><span class="pill-chev">${icon("chevron")}</span>`;
   els.modes.innerHTML = Object.entries(MODES)
     .map(
       ([key, v]) => `<button class="mode-card ${key === state.mode ? "active" : ""}" data-mode="${key}">
@@ -302,16 +301,23 @@ els.menu.addEventListener("click", (e) => {
 document.addEventListener("mousedown", (e) => {
   if (!els.menu.hidden && !els.menu.contains(e.target) && !e.target.closest(`#${els.menu.dataset.for}`)) closeMenu();
 });
-els.modeChip.addEventListener("click", () =>
+// Botão ao lado do campo: só a lista de modelos (nível de acesso e o resto ficam em Configurações).
+els.modelBtn.addEventListener("click", () => {
+  if (state.models.length < 2) return;
   openMenu(
-    els.modeChip,
-    [
-      { sep: "Nível de acesso" },
-      ...Object.entries(MODES).map(([key, v]) => ({ value: key, icon: v.icon, label: v.label, desc: v.desc, active: key === state.mode })),
-    ],
-    setMode,
-  ),
-);
+    els.modelBtn,
+    [{ sep: "Modelo desta conversa" }, ...state.models.map((m) => ({ value: m.id, icon: "sparkle", label: m.label, active: m.id === els.model.value }))],
+    (id) => {
+      els.model.value = id;
+      els.model.dispatchEvent(new Event("change"));
+    },
+  );
+});
+function renderModelBtn() {
+  const m = state.models.find((x) => x.id === els.model.value);
+  els.modelLabel.textContent = m?.label || "Sem modelos";
+  els.modelBtn.classList.toggle("single", state.models.length < 2);
+}
 
 // ---------------- Conversas ----------------
 
@@ -1004,6 +1010,76 @@ window.kira.schedules.onRun(async (task) => {
 });
 window.kira.schedules.onChanged(renderTasks);
 
+// ---------------- Atualização do app ----------------
+
+const upd = { info: null, phase: "", pct: 0, error: "" };
+
+function renderUpdate() {
+  const box = $("#update");
+  const info = upd.info;
+  if (!info?.available) {
+    box.hidden = true;
+    return;
+  }
+  box.hidden = false;
+  if (upd.phase === "download" || upd.phase === "install") {
+    const text = upd.phase === "install" ? "Instalando… o app vai reiniciar" : `Baixando a versão ${info.version}… ${upd.pct}%`;
+    box.innerHTML = `<div class="upd-row"><span class="upd-ic">${upd.phase === "install" ? '<i class="spin"></i>' : icon("download")}</span><span class="upd-text"><b>${escapeHtml(text)}</b></span></div><div class="upd-bar"><i></i></div>`;
+    box.querySelector(".upd-bar i").style.width = `${upd.phase === "install" ? 100 : upd.pct}%`;
+    return;
+  }
+  const size = info.size ? ` · ${Math.round(info.size / 1048576)} MB` : "";
+  box.innerHTML = `<div class="upd-row"><span class="upd-ic">${icon("download")}</span><span class="upd-text"><b>Nova versão ${escapeHtml(info.version)}</b><small>${escapeHtml(upd.error || `Você tem a ${info.current}${size}`)}</small></span></div>
+    <button class="btn primary small upd-btn" id="update-now">${upd.error ? "Tentar de novo" : "Atualizar agora"}</button>`;
+}
+
+async function checkUpdate(manual = false) {
+  if (!window.kira.update) return;
+  const status = $("#update-status");
+  if (manual) status.textContent = "Procurando…";
+  try {
+    upd.info = await window.kira.update.check();
+    if (manual) status.textContent = upd.info.available ? `Versão ${upd.info.version} disponível. Use o botão "Atualizar agora" na barra lateral.` : `Você já está na versão mais nova (${upd.info.current}).`;
+  } catch (err) {
+    if (manual) status.textContent = err.message || "Não consegui procurar atualizações agora.";
+  }
+  renderUpdate();
+}
+
+async function installUpdate() {
+  if (upd.phase) return;
+  const running = [...state.runs.keys()].length;
+  if (running && !confirm("Tem conversa do agente em andamento. Atualizar agora interrompe o que está rodando. Continuar?")) return;
+  if (!upd.info.canInstall) return toast("A atualização automática só funciona no app instalado.", "error");
+  upd.phase = "download";
+  upd.pct = 0;
+  upd.error = "";
+  renderUpdate();
+  try {
+    const result = await window.kira.update.install();
+    if (result === "manual") {
+      upd.phase = "";
+      upd.error = "Arraste o KIRA Agent para Aplicativos para concluir.";
+      toast("Abri o instalador: arraste o KIRA Agent para a pasta Aplicativos.");
+    }
+  } catch (err) {
+    upd.phase = "";
+    upd.error = String(err.message || err).replace(/^Error invoking remote method '[^']+': (Error: )?/, "");
+    toast(upd.error, "error");
+  }
+  renderUpdate();
+}
+
+window.kira.update?.onProgress((p) => {
+  upd.phase = p.phase;
+  if (p.phase === "download") upd.pct = p.pct;
+  renderUpdate();
+});
+document.addEventListener("click", (e) => {
+  if (e.target.closest("#update-now")) installUpdate();
+  if (e.target.closest("#check-update")) checkUpdate(true);
+});
+
 // ---------------- Início ----------------
 
 function renderAccount() {
@@ -1025,6 +1101,9 @@ async function enterApp() {
   await loadModels();
   newConv();
   renderTasks();
+  // Procura versão nova pouco depois de abrir e a cada 6 horas.
+  setTimeout(() => checkUpdate(), 4000);
+  setInterval(() => checkUpdate(), 6 * 3600_000);
 }
 
 (async () => {

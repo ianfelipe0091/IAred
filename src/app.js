@@ -19,10 +19,9 @@ const els = {
   starters: $("#starters"),
   chatTitle: $("#chat-title"),
   engineLabel: $("#engine-label"),
-  engineSub: $("#engine-sub"),
-  engineDot: $("#engine-dot"),
+  engineBtn: $("#engine-btn"),
   settings: $("#settings"),
-  modelPlans: $("#model-plans"),
+  modelMenu: $("#model-menu"),
   toasts: $("#toasts"),
   auth: $("#auth"),
   authForm: $("#auth-form"),
@@ -125,30 +124,46 @@ function renderEngine() {
   const current = currentModel();
   const only = state.models.length < 2;
   els.engineLabel.textContent = current.label;
-  els.engineSub.textContent = current.label;
-  els.engineDot.classList.toggle("on", true);
+  els.engineBtn.classList.toggle("single", only);
 
   const key = JSON.stringify(state.models);
   if (key !== renderedModels) {
     renderedModels = key;
-    els.modelPlans.innerHTML = state.models
+    els.modelMenu.innerHTML = `<p class="mm-label">Modelo</p>${state.models
       .map(
-        (m, i) => `<button type="button" class="plan" data-model="${escapeHtml(m.id)}" role="radio">
-        <span class="plan-icon plan-icon-ai">${icon("sparkle")}</span>
-        <span class="plan-text"><b>${escapeHtml(m.label)}</b><small>${i === 0 ? "Padrão" : "Modelo de IA"}</small></span>
-        <span class="plan-check">${icon("check")}</span>
+        (m, i) => `<button type="button" class="mm-item" data-model="${escapeHtml(m.id)}" role="option">
+        <span class="mm-ic">${icon("sparkle")}</span>
+        <span class="mm-text"><b>${escapeHtml(m.label)}</b>${i === 0 ? "<small>Padrão</small>" : ""}</span>
+        <span class="mm-check">${icon("check")}</span>
       </button>`,
       )
-      .join("");
-    // Com um modelo só não há o que escolher: a seção de modelos some.
-    document.getElementById("model-section").hidden = only;
+      .join("")}`;
   }
-  els.modelPlans.querySelectorAll("[data-model]").forEach((b) => {
+  els.modelMenu.querySelectorAll("[data-model]").forEach((b) => {
     const on = b.dataset.model === current.id;
     b.classList.toggle("active", on);
-    b.setAttribute("aria-checked", String(on));
+    b.setAttribute("aria-selected", String(on));
   });
 }
+
+// O botão ao lado do campo só troca o modelo (as configurações ficam em Configurações).
+function toggleModelMenu(open = els.modelMenu.hidden) {
+  if (open) {
+    const dock = els.engineBtn.closest(".dock").getBoundingClientRect();
+    const r = els.engineBtn.getBoundingClientRect();
+    els.modelMenu.style.left = `${Math.max(12, r.left - dock.left)}px`;
+    els.modelMenu.style.bottom = `${dock.bottom - r.top + 8}px`;
+    loadEngine();
+  }
+  els.modelMenu.hidden = !open;
+  els.engineBtn.setAttribute("aria-expanded", String(open));
+}
+document.addEventListener("mousedown", (e) => {
+  if (!els.modelMenu.hidden && !e.target.closest("#model-menu, #engine-btn")) toggleModelMenu(false);
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && !els.modelMenu.hidden) toggleModelMenu(false);
+});
 
 async function loadEngine() {
   try {
@@ -163,12 +178,14 @@ async function loadEngine() {
   renderEngine();
 }
 
-els.modelPlans.addEventListener("click", (e) => {
+els.modelMenu.addEventListener("click", (e) => {
   const b = e.target.closest("[data-model]");
   if (!b) return;
   state.choice = b.dataset.model;
   store.setPref("model", state.choice);
   renderEngine();
+  toggleModelMenu(false);
+  els.input.focus();
 });
 
 // ---------------- Barra lateral ----------------
@@ -742,7 +759,6 @@ els.toBottom.addEventListener("click", () => {
 // ---------------- Configurações ----------------
 
 function openSettings() {
-  loadEngine();
   renderAccount();
   els.historyHint.textContent = store.cloud
     ? "Suas conversas ficam salvas na sua conta e aparecem em qualquer aparelho em que você entrar."
@@ -787,7 +803,7 @@ els.profileSave.addEventListener("click", async () => {
 });
 
 $("#open-settings").addEventListener("click", openSettings);
-$("#engine-btn").addEventListener("click", openSettings);
+$("#engine-btn").addEventListener("click", () => toggleModelMenu());
 
 $("#clear-all").addEventListener("click", async () => {
   const question = store.cloud

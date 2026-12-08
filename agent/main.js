@@ -9,6 +9,7 @@ const path = require("node:path");
 const crypto = require("node:crypto");
 const tools = require("./tools.js");
 const { nextRun } = require("./schedule.js");
+const updater = require("./updater.js");
 
 let win = null;
 let tray = null;
@@ -149,6 +150,19 @@ ipcMain.handle("net:request", async (_e, { url, method = "GET", headers = {}, bo
   const res = await fetch(url, { method, headers, body, signal: AbortSignal.timeout(180_000) });
   return { status: res.status, text: await res.text() };
 });
+
+// ---------------- Atualização ----------------
+
+ipcMain.handle("update:check", () => updater.check());
+ipcMain.handle("update:install", () =>
+  updater.update(
+    (p) => win?.webContents.send("update:progress", p),
+    () => {
+      quitting = true;
+      app.quit();
+    },
+  ),
+);
 
 // ---------------- Agendamento ----------------
 

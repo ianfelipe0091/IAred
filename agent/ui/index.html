@@ -41,6 +41,7 @@
       </nav>
       <p class="side-label">Recentes</p>
       <nav class="side-list" id="conv-list"></nav>
+      <div class="update" id="update" hidden></div>
       <button class="me" data-settings="account" title="Conta"><span class="avatar" id="avatar">K</span><span class="me-text"><b id="account-name"></b><small id="account-email"></small></span><span class="me-chev" data-icon="more"></span></button>
     </aside>
 
@@ -66,9 +67,9 @@
           <textarea id="input" rows="1" placeholder="Peça qualquer coisa à KIRA…"></textarea>
           <div class="composer-bar">
             <button type="button" class="cbtn" id="plus" title="Atalhos" data-icon="plus"></button>
-            <button type="button" class="pill" id="mode-chip" title="Nível de acesso do agente"></button>
             <span class="bar-space"></span>
-            <label class="pill select-pill" title="Modelo desta conversa"><span class="model-ic" data-icon="sparkle"></span><select id="model"></select></label>
+            <button type="button" class="pill" id="model-btn" title="Modelo desta conversa"><span class="model-ic" data-icon="sparkle"></span><span id="model-label">Modelo</span><span class="pill-chev" data-icon="chevron"></span></button>
+            <select id="model" class="sr-select" tabindex="-1" aria-hidden="true"></select>
             <button class="send" id="send" type="submit" title="Enviar (Enter)"></button>
           </div>
         </form>
@@ -111,7 +112,8 @@
           <button class="btn ghost" id="open-site">Abrir o KIRA na web</button>
           <button class="btn ghost danger" id="sign-out"><span data-icon="logout"></span>Sair</button>
         </div>
-        <p class="hint" id="version"></p>
+        <div class="version-row"><p class="hint" id="version"></p><button class="btn ghost small" id="check-update">Procurar atualização</button></div>
+        <p class="hint" id="update-status"></p>
       </section>
     </div>
   </dialog>

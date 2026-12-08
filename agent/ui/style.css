@@ -290,6 +290,26 @@ button.tl-line:hover { color: var(--text); }
 .dock-hint { margin: 8px 0 0; text-align: center; font-size: 11.5px; color: var(--muted); }
 .main.blank .dock-hint { display: none; }
 
+.sr-select { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+.pill.single { pointer-events: none; }
+.pill.single .pill-chev { display: none; }
+#model-btn span:not(.model-ic):not(.pill-chev) { max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Aviso de atualização (barra lateral) */
+.update { display: grid; gap: 10px; margin: 8px 2px 0; padding: 12px; border-radius: 14px; border: 1.5px solid transparent; background: linear-gradient(var(--surface), var(--surface)) padding-box, var(--aurora) border-box; animation: rise .3s var(--ease) both; }
+.upd-row { display: flex; align-items: center; gap: 10px; }
+.upd-ic { display: grid; place-items: center; flex: none; width: 30px; height: 30px; border-radius: 9px; background: color-mix(in srgb, var(--a2) 14%, transparent); color: var(--a2); }
+.upd-ic svg { width: 16px; height: 16px; }
+.upd-text { display: grid; min-width: 0; line-height: 1.35; }
+.upd-text b { font-size: 13px; font-weight: 600; }
+.upd-text small { font-size: 11.5px; color: var(--muted); }
+.update .upd-btn { width: 100%; background: var(--aurora); color: #fff; }
+.upd-bar { height: 4px; border-radius: 999px; background: var(--surface-3); overflow: hidden; }
+.upd-bar i { display: block; height: 100%; width: 0; border-radius: inherit; background: var(--aurora); transition: width .3s var(--ease); }
+.version-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 14px; }
+.version-row .hint { margin: 0; }
+#update-status:empty { display: none; }
+
 /* Menu flutuante */
 .menu { position: absolute; z-index: 50; width: 330px; max-height: 60vh; overflow-y: auto; padding: 6px; border-radius: 14px; border: 1px solid var(--border-2); background: var(--surface); box-shadow: var(--shadow); animation: pop .16s var(--ease) both; }
 .menu-label { margin: 6px 10px 4px; font-size: 11.5px; font-weight: 600; letter-spacing: .03em; color: var(--muted); }
@@ -365,5 +385,5 @@ button.tl-line:hover { color: var(--text); }
   .app { grid-template-columns: minmax(0, 1fr); }
   .side { display: none; }
   .select-pill select { max-width: 120px; }
-  #mode-chip span:not(.pill-chev) { display: none; }
+  #model-btn span:not(.model-ic):not(.pill-chev) { max-width: 110px; }
 }

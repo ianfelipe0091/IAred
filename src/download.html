@@ -35,9 +35,9 @@
         <a class="btn primary" id="main-download" href="#plataformas">
           <span class="btn-ic" id="main-icon"></span><span id="main-label">Baixar o KIRA Agent</span>
         </a>
-        <a class="btn ghost" href="#plataformas" id="other-link">Outras plataformas</a>
+        <a class="btn ghost" href="/" id="web-link"><span class="btn-ic" data-os-icon="web"></span>Usar no navegador</a>
       </div>
-      <p class="cta-note" id="main-note">Entre com a sua conta do KIRA · Windows, macOS e Linux</p>
+      <p class="cta-note"><span id="main-note">Entre com a sua conta do KIRA · Windows, macOS e Linux</span> · <a href="#plataformas">ver todos os sistemas</a></p>
     </section>
 
     <section class="shot" aria-label="Prévia do app">
@@ -78,26 +78,30 @@
       <div class="cards">
         <article class="card" data-os="windows">
           <div class="card-top"><span class="os-ic" data-os-icon="windows"></span><div><h3>Windows</h3><small>Windows 10 e 11 · 64 bits</small></div></div>
-          <a class="dl" data-kind="windows" href="#">Baixar instalador <span class="meta">.exe</span></a>
+          <a class="dl" data-kind="windows" href="/baixar/arquivo/windows" download>Baixar instalador <span class="meta">.exe</span></a>
         </article>
         <article class="card" data-os="mac">
           <div class="card-top"><span class="os-ic" data-os-icon="mac"></span><div><h3>macOS</h3><small>Apple Silicon e Intel</small></div></div>
-          <a class="dl" data-kind="mac" href="#">Baixar para Mac <span class="meta">.dmg</span></a>
+          <a class="dl" data-kind="mac" href="/baixar/arquivo/mac" download>Baixar para Mac <span class="meta">.dmg</span></a>
         </article>
         <article class="card" data-os="linux">
           <div class="card-top"><span class="os-ic" data-os-icon="linux"></span><div><h3>Linux</h3><small>Debian, Ubuntu, Kali e outros</small></div></div>
           <div class="linux-grid">
             <p class="arch">x86_64 (Intel/AMD)</p>
-            <a class="dl small" data-kind="linuxDebAmd64" href="#">.deb <span class="meta"></span></a>
-            <a class="dl small alt" data-kind="linuxAppImageAmd64" href="#">AppImage <span class="meta"></span></a>
+            <a class="dl small" data-kind="linuxDebAmd64" href="/baixar/arquivo/linuxDebAmd64" download>.deb <span class="meta"></span></a>
+            <a class="dl small alt" data-kind="linuxAppImageAmd64" href="/baixar/arquivo/linuxAppImageAmd64" download>AppImage <span class="meta"></span></a>
             <p class="arch">ARM64 (aarch64)</p>
-            <a class="dl small" data-kind="linuxDebArm64" href="#">.deb <span class="meta"></span></a>
-            <a class="dl small alt" data-kind="linuxAppImageArm64" href="#">AppImage <span class="meta"></span></a>
+            <a class="dl small" data-kind="linuxDebArm64" href="/baixar/arquivo/linuxDebArm64" download>.deb <span class="meta"></span></a>
+            <a class="dl small alt" data-kind="linuxAppImageArm64" href="/baixar/arquivo/linuxAppImageArm64" download>AppImage <span class="meta"></span></a>
           </div>
           <p class="card-hint">Não sabe qual? Rode <code>uname -m</code>: <b>x86_64</b> → Intel/AMD, <b>aarch64</b> → ARM64.</p>
         </article>
       </div>
-      <p class="all"><a id="all-releases" href="https://github.com/ianfelipe0091/IAred/releases" rel="noopener">Ver todas as versões no GitHub →</a></p>
+      <a class="web-card" href="/">
+        <span class="os-ic" data-os-icon="web"></span>
+        <span class="web-text"><b>Prefere não instalar?</b><small>Use o KIRA direto no navegador, em qualquer aparelho. O chat funciona igual; só as ações no computador (comandos, logs, agendamentos) precisam do app.</small></span>
+        <span class="web-go">Abrir o KIRA na web →</span>
+      </a>
     </section>
 
     <section class="install" id="instalar">

@@ -74,11 +74,17 @@
 
       <nav class="history" id="history"></nav>
 
+      <a class="sb-new sb-download" href="/baixar" target="_blank" rel="noopener" title="Baixar o KIRA Agent para o computador">
+        <span data-icon="download"></span>
+        <span class="sb-text">Baixar o app</span>
+        <span class="sb-badge">Windows · Mac · Linux</span>
+      </a>
+
       <button class="sb-settings" id="open-settings">
         <span class="sb-settings-icon" data-icon="sparkle"></span>
         <span class="sb-text sb-settings-text">
           <span>Configurações</span>
-          <small><i class="dot" id="engine-dot"></i><span id="engine-sub">KIRA</span></small>
+          <small><i class="dot on" id="engine-dot"></i><span id="engine-sub">Conta e preferências</span></small>
         </span>
       </button>
     </aside>
@@ -114,6 +120,7 @@
             <button type="submit" class="send" id="send" aria-label="Enviar"></button>
           </div>
         </form>
+        <div class="model-menu" id="model-menu" role="listbox" aria-label="Modelo de IA" hidden></div>
         <div class="starters" id="starters"></div>
         <p class="disclaimer">A IA pode cometer erros. Use apenas em sistemas que você tem autorização para testar.</p>
       </div>
@@ -129,12 +136,6 @@
       </header>
 
       <div class="modal-body">
-        <div id="model-section">
-          <p class="field-label">Modelo de IA</p>
-          <div class="plans" id="model-plans" role="radiogroup" aria-label="Modelo de IA"></div>
-          <p class="hint">A escolha vale para as próximas mensagens.</p>
-        </div>
-
         <div id="profile-section" hidden>
           <p class="field-label">Personalização</p>
           <div class="key-field">
@@ -160,7 +161,7 @@
         <p class="hint" id="history-hint">O histórico fica salvo só neste navegador.</p>
 
         <p class="field-label">KIRA Agent</p>
-        <p class="hint">App para o seu computador (Windows, Mac e Linux): a KIRA investiga lentidão, segurança e logs usando ferramentas na sua máquina, com a sua aprovação, e roda verificações agendadas. <a href="https://github.com/ianfelipe0091/IAred/releases/latest" target="_blank" rel="noopener">Baixar o KIRA Agent</a></p>
+        <p class="hint">App para o seu computador (Windows, Mac e Linux): a KIRA investiga lentidão, segurança e logs usando ferramentas na sua máquina, com a sua aprovação, e roda verificações agendadas. <a href="/baixar" target="_blank" rel="noopener">Baixar o KIRA Agent</a></p>
       </div>
 
       <footer class="modal-foot">

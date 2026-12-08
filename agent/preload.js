@@ -11,6 +11,11 @@ contextBridge.exposeInMainWorld("kira", {
   runTool: (name, args) => ipcRenderer.invoke("agent:runTool", name, args),
   notify: (title, body) => ipcRenderer.invoke("app:notify", title, body),
   openExternal: (url) => ipcRenderer.invoke("app:openExternal", url),
+  update: {
+    check: () => ipcRenderer.invoke("update:check"),
+    install: () => ipcRenderer.invoke("update:install"),
+    onProgress: (fn) => ipcRenderer.on("update:progress", (_e, p) => fn(p)),
+  },
   schedules: {
     list: () => ipcRenderer.invoke("schedule:list"),
     remove: (id) => ipcRenderer.invoke("schedule:delete", id),
