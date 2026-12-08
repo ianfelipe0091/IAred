@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Baixar o KIRA Agent</title>
+  <meta name="description" content="KIRA Agent: a IA de cibersegurança do KIRA agindo no seu computador. Baixe para Windows, macOS e Linux." />
+  <meta name="theme-color" content="#0b0a0a" />
+  <link rel="icon" href="/favicon.svg?v=3" type="image/svg+xml" />
+  <link rel="apple-touch-icon" href="/icons/icon-192.png?v=3" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Geist:wght@300..700&family=Geist+Mono:wght@400..600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/assets/download.css" />
+</head>
+<body>
+  <div class="glow" aria-hidden="true"></div>
+
+  <header class="nav">
+    <a class="brand" href="/"><img src="/favicon.svg?v=3" alt="" width="28" height="28" /><b>KIRA</b><span class="tag">Agent</span></a>
+    <nav class="nav-links">
+      <a href="#plataformas">Downloads</a>
+      <a href="#instalar">Como instalar</a>
+      <a class="nav-cta" href="/">Abrir o KIRA na web</a>
+    </nav>
+  </header>
+
+  <main>
+    <section class="hero">
+      <div class="orb" aria-hidden="true"><span></span></div>
+      <p class="eyebrow"><span class="pulse"></span><span id="version-line">KIRA Agent para desktop</span></p>
+      <h1>Sua IA de cibersegurança,<br /><span class="grad">agindo no seu computador.</span></h1>
+      <p class="lead">O KIRA Agent investiga lentidão, segurança, rede e logs com ferramentas reais, roda verificações agendadas e explica tudo o que fez. Você escolhe quanto ele pode fazer sem perguntar.</p>
+      <div class="cta">
+        <a class="btn primary" id="main-download" href="#plataformas">
+          <span class="btn-ic" id="main-icon"></span><span id="main-label">Baixar o KIRA Agent</span>
+        </a>
+        <a class="btn ghost" href="#plataformas" id="other-link">Outras plataformas</a>
+      </div>
+      <p class="cta-note" id="main-note">Entre com a sua conta do KIRA · Windows, macOS e Linux</p>
+    </section>
+
+    <section class="shot" aria-label="Prévia do app">
+      <div class="window">
+        <div class="win-bar"><i></i><i></i><i></i><span>KIRA Agent</span></div>
+        <div class="win-body">
+          <aside class="win-side">
+            <p class="ws-item on">Nova conversa</p><p class="ws-item">Tarefas agendadas</p><p class="ws-item">Configurações</p>
+            <p class="ws-label">Recentes</p><p class="ws-conv active">Checagem de segurança</p><p class="ws-conv">Computador lento</p><p class="ws-conv">Espaço em disco</p>
+          </aside>
+          <div class="win-main">
+            <div class="w-user">Faça uma checagem de segurança no meu computador</div>
+            <div class="w-who"><span></span>KIRA</div>
+            <div class="w-head">✦ Verificou o sistema, checou a rede e executou 2 comandos</div>
+            <div class="w-tl">
+              <p><b>Verificou o sistema</b></p>
+              <p><b>Verificou as conexões de rede</b></p>
+              <p><b>Executou</b> <code>ufw status verbose</code></p>
+              <p><b>Executou</b> <code>apt list --upgradable</code></p>
+            </div>
+            <div class="w-answer"><b>Resumo:</b> firewall ativo, 2 portas abertas esperadas (22, 443) e 14 atualizações pendentes, 3 delas de segurança. Recomendo atualizar o OpenSSH hoje.</div>
+            <div class="w-composer"><span>Peça qualquer coisa à KIRA…</span><em>⚡ Acesso completo ▾</em><i></i></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="features">
+      <article><span class="f-ic">⌘</span><h3>Ferramentas de verdade</h3><p>Processos, portas, conexões, logs, arquivos e comandos do terminal. O agente investiga antes de concluir.</p></article>
+      <article><span class="f-ic">◐</span><h3>Você no controle</h3><p>Acesso completo, perguntar antes de alterar ou perguntar sempre. Ações destrutivas sempre pedem confirmação.</p></article>
+      <article><span class="f-ic">◷</span><h3>Verificações agendadas</h3><p>"Toda segunda às 9h faça uma checagem de segurança". Roda sozinho e deixa o relatório no histórico.</p></article>
+      <article><span class="f-ic">✦</span><h3>Seus modelos de IA</h3><p>Usa os modelos configurados no seu KIRA, com o mesmo login. Cada conversa pode usar um modelo diferente.</p></article>
+    </section>
+
+    <section class="platforms" id="plataformas">
+      <h2>Escolha o seu sistema</h2>
+      <p class="sub" id="release-line">Carregando a versão mais nova…</p>
+      <div class="cards">
+        <article class="card" data-os="windows">
+          <div class="card-top"><span class="os-ic" data-os-icon="windows"></span><div><h3>Windows</h3><small>Windows 10 e 11 · 64 bits</small></div></div>
+          <a class="dl" data-kind="windows" href="#">Baixar instalador <span class="meta">.exe</span></a>
+        </article>
+        <article class="card" data-os="mac">
+          <div class="card-top"><span class="os-ic" data-os-icon="mac"></span><div><h3>macOS</h3><small>Apple Silicon e Intel</small></div></div>
+          <a class="dl" data-kind="mac" href="#">Baixar para Mac <span class="meta">.dmg</span></a>
+        </article>
+        <article class="card" data-os="linux">
+          <div class="card-top"><span class="os-ic" data-os-icon="linux"></span><div><h3>Linux</h3><small>Debian, Ubuntu, Kali e outros</small></div></div>
+          <div class="linux-grid">
+            <p class="arch">x86_64 (Intel/AMD)</p>
+            <a class="dl small" data-kind="linuxDebAmd64" href="#">.deb <span class="meta"></span></a>
+            <a class="dl small alt" data-kind="linuxAppImageAmd64" href="#">AppImage <span class="meta"></span></a>
+            <p class="arch">ARM64 (aarch64)</p>
+            <a class="dl small" data-kind="linuxDebArm64" href="#">.deb <span class="meta"></span></a>
+            <a class="dl small alt" data-kind="linuxAppImageArm64" href="#">AppImage <span class="meta"></span></a>
+          </div>
+          <p class="card-hint">Não sabe qual? Rode <code>uname -m</code>: <b>x86_64</b> → Intel/AMD, <b>aarch64</b> → ARM64.</p>
+        </article>
+      </div>
+      <p class="all"><a id="all-releases" href="https://github.com/ianfelipe0091/IAred/releases" rel="noopener">Ver todas as versões no GitHub →</a></p>
+    </section>
+
+    <section class="install" id="instalar">
+      <h2>Como instalar</h2>
+      <div class="tabs" role="tablist">
+        <button role="tab" data-tab="windows" class="active">Windows</button>
+        <button role="tab" data-tab="mac">macOS</button>
+        <button role="tab" data-tab="linux">Linux</button>
+      </div>
+      <div class="pane" data-pane="windows">
+        <ol>
+          <li>Abra o arquivo <code>KIRA-Agent-…-win-x64.exe</code> que você baixou.</li>
+          <li>Se aparecer "O Windows protegeu o computador", clique em <b>Mais informações</b> → <b>Executar assim mesmo</b>. O app ainda não tem assinatura paga da Microsoft.</li>
+          <li>Abra o <b>KIRA Agent</b> pelo menu Iniciar e entre com o email e a senha do seu KIRA.</li>
+        </ol>
+      </div>
+      <div class="pane" data-pane="mac" hidden>
+        <ol>
+          <li>Abra o <code>.dmg</code> e arraste o <b>KIRA Agent</b> para a pasta <b>Aplicativos</b>.</li>
+          <li>Se o macOS disser que o app "está danificado" ou "não pode ser aberto", abra o Terminal e rode:
+            <div class="cmd"><code id="mac-cmd">xattr -cr "/Applications/KIRA Agent.app"</code><button class="copy" data-copy="mac-cmd">Copiar</button></div>
+            O aviso aparece porque o app ainda não é notarizado pela Apple; o comando só tira a marca de "baixado da internet".</li>
+          <li>Abra o <b>KIRA Agent</b> e entre com a sua conta do KIRA.</li>
+        </ol>
+      </div>
+      <div class="pane" data-pane="linux" hidden>
+        <ol>
+          <li>Na pasta onde o arquivo foi baixado, instale o <code>.deb</code> (o apt instala as dependências):
+            <div class="cmd"><code id="deb-cmd">sudo apt install ./KIRA-Agent-*-linux-*.deb</code><button class="copy" data-copy="deb-cmd">Copiar</button></div></li>
+          <li>Abra pelo menu de aplicativos (<b>KIRA Agent</b>) ou rode <code>kira-agent</code> no terminal.</li>
+          <li>Prefere AppImage? <code>chmod +x KIRA-Agent-*.AppImage</code> e abra o arquivo. Em máquina virtual com janela preta, use <code>KIRA_DISABLE_GPU=1 kira-agent</code>.</li>
+        </ol>
+      </div>
+    </section>
+
+    <section class="final">
+      <h2>Pronto para colocar a KIRA para trabalhar?</h2>
+      <a class="btn primary" href="#plataformas">Baixar agora</a>
+    </section>
+  </main>
+
+  <footer class="foot">
+    <span>KIRA · IA para cibersegurança</span>
+    <span>Use só em computadores que são seus ou que você tem autorização para analisar.</span>
+  </footer>
+  <script type="module" src="/assets/download.js"></script>
+</body>
+</html>

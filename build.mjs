@@ -23,7 +23,7 @@ const common = {
 
 const app = await build({
   ...common,
-  entryPoints: { app: "src/app.js", style: "src/styles.css", admin: "src/admin.js", panel: "src/admin.css" },
+  entryPoints: { app: "src/app.js", style: "src/styles.css", admin: "src/admin.js", panel: "src/admin.css", download: "src/download.js", "download-style": "src/download.css" },
   format: "esm",
 });
 
@@ -47,6 +47,8 @@ const page = async (src, dest, swaps) => {
 };
 await page("src/index.html", "index.html", [["/assets/app.css", css], ["/assets/app.js", js]]);
 await page("src/admin.html", "admin.html", [["/assets/admin.css", adminCss], ["/assets/admin.js", adminJs]]);
+// Página de download do KIRA Agent: /baixar (e /download redireciona para ela).
+await page("src/download.html", "baixar.html", [["/assets/download.css", find("download-style", ".css")], ["/assets/download.js", find("download", ".js")]]);
 
 await cp("public", OUT, { recursive: true });
 

@@ -100,6 +100,8 @@ Testes: `npm test` na raiz (DSML, formatos antigos, validação, SSE picado, his
 
 **Limitações conhecidas:** o vazamento de DSML no Hub Império é intermitente: em 24 testes reais com o prompt e as ferramentas do KIRA, o provedor devolveu `tool_calls` nativo em todos, então a conversão foi validada com um provedor simulado que imita o formato (e ciclo real completo, com chamadas nativas, na API do Hub). Formatos de texto diferentes dos três acima não são reconhecidos (a marcação some se for parecida, mas a chamada não roda). Se o modelo for cortado no meio de uma chamada, ela não é executada: o modelo é avisado e precisa repeti-la.
 
+**Página de download:** [`/baixar`](https://kira-cb0.pages.dev/baixar) (também `/download` e `/agent`). Ela detecta o sistema de quem visita e busca os arquivos da release mais nova em `/api/downloads`, que consulta o GitHub e guarda a resposta por 5 minutos. Enquanto uma release nova ainda está sem algum arquivo, aquele botão usa o da versão anterior.
+
 Instaladores: a cada tag ou release `agent-v*` (ex.: `agent-v1.1.1`), o GitHub Actions gera os pacotes abaixo e publica em **Releases**. Os dois Linux são compilados em runners nativos (x86_64 e ARM64), têm a arquitetura conferida e são instalados e abertos no próprio workflow antes de publicar.
 
 | Sistema | Arquivo |
