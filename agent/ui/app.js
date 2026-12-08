@@ -154,6 +154,7 @@ async function api(path, body) {
   if (!res.ok) {
     const err = new Error(data.error || `Erro ${res.status} no servidor do KIRA.`);
     err.data = data;
+    err.status = res.status;
     throw err;
   }
   return data;
@@ -796,14 +797,30 @@ async function runAgent(conv, { scheduled = false, model } = {}) {
     for (let step = 0; step < MAX_STEPS && !run.aborted; step++) {
       run.status = step ? "Analisando os resultados" : "Pensando";
       touch();
-      const res = await api("/api/agent/step", {
+      const body = {
         model: model || modelOf(conv),
         messages: conv.messages.filter((m) => m.role !== "note").map(({ thinking, feedback, ...m }) => m),
         tools: activeTools(),
         system: { platform: state.info.platform, release: state.info.release, arch: state.info.arch, shell: state.info.shell },
         timezone: TZ,
         scheduled,
-      });
+      };
+      // Erros 5xx do provedor costumam ser passageiros (o próprio HTTP 500 que às vezes aparece):
+      // tenta de novo sozinho, com espera crescente, antes de mostrar o erro. Limite de uso não repete.
+      let res;
+      for (let attempt = 0; ; attempt++) {
+        try {
+          res = await api("/api/agent/step", body);
+          break;
+        } catch (err) {
+          const transient = [500, 502, 503, 504].includes(err.status) || /HTTP\s*5\d\d/.test(err.message || "");
+          if (run.aborted || attempt >= 3 || !transient || err.data?.limit) throw err;
+          run.status = `Provedor instável — tentando de novo (${attempt + 1}/3)`;
+          touch();
+          await new Promise((r) => setTimeout(r, Math.min(1500 * 2 ** attempt, 8000)));
+          if (run.aborted) throw err;
+        }
+      }
       if (run.aborted) break;
       const d = res.diagnostics;
       if (d && (d.recovered || d.invalid?.length || d.incomplete?.length || d.dropped?.length || d.markupInText)) console.info("[KIRA toolcalls]", d);
