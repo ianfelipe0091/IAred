@@ -83,6 +83,10 @@ export async function onRequestPost({ request, env }) {
     const result = await engine.complete({ system, messages, tools, signal: AbortSignal.timeout(170_000) });
     return json({ ...result, label: engine.label, model: engine.id });
   } catch (err) {
-    return json({ error: engine.describeError(err) }, 502);
+    // Repetível só quando faz sentido tentar de novo: falha do servidor do provedor (5xx), tempo
+    // esgotado (408) ou conexão perdida (0). Limite de uso (429) e erros do pedido (4xx) não.
+    const status = Number(err?.status) || 0;
+    const retryable = status === 0 || status === 408 || status >= 500;
+    return json({ error: engine.describeError(err), providerStatus: status || undefined, retryable }, 502);
   }
 }

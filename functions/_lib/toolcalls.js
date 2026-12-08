@@ -342,7 +342,9 @@ export function toOpenAIMessages(messages) {
     else if (m.role === "assistant") {
       const calls = m.tool_calls || [];
       if (!calls.length) {
-        out.push({ role: "assistant", content: m.content || "" });
+        // Conteúdo vazio como "" faz alguns provedores (ex.: Hub Império) devolver HTTP 500.
+        // Uma mensagem de assistente sem texto e sem ferramenta não carrega nada: é descartada.
+        if (m.content && m.content.trim()) out.push({ role: "assistant", content: m.content });
         return;
       }
       calls.forEach((c, i) => {

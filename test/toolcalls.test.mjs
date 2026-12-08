@@ -339,3 +339,21 @@ test("createToolMarkupFilter: formato antigo do DeepSeek picado, tags soltas e c
   const h = createToolMarkupFilter();
   assert.equal(h.push("fim <｜DS") + h.end(), "fim ");
 });
+
+test("toOpenAIMessages: nunca manda conteúdo de assistente vazio (causa 500 em alguns provedores)", () => {
+  const out = toOpenAIMessages([
+    { role: "user", content: "oi" },
+    { role: "assistant", content: "", tool_calls: [{ id: "x1", name: "run_command", arguments: { command: "echo oi" } }] },
+    { role: "tool", tool_call_id: "x1", content: "oi" },
+    { role: "assistant", content: "" }, // interrompido / vazio: deve sumir
+    { role: "assistant", content: "   " }, // só espaços: deve sumir
+    { role: "user", content: "e agora?" },
+  ]);
+  for (const m of out) {
+    if (m.role === "assistant" && !m.tool_calls) assert.ok(m.content && m.content.trim(), `assistente sem texto escapou: ${JSON.stringify(m)}`);
+    assert.notEqual(m.content, "", "nenhuma mensagem deve ter content vazio");
+  }
+  // O turno com ferramenta continua (content null é aceito), e o texto real do usuário fica.
+  assert.ok(out.some((m) => m.role === "assistant" && m.tool_calls));
+  assert.equal(out[out.length - 1].content, "e agora?");
+});

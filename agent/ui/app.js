@@ -813,7 +813,9 @@ async function runAgent(conv, { scheduled = false, model } = {}) {
           res = await api("/api/agent/step", body);
           break;
         } catch (err) {
-          const transient = [500, 502, 503, 504].includes(err.status) || /HTTP\s*5\d\d/.test(err.message || "");
+          // O servidor diz se vale repetir (falha do provedor, sim; limite de uso, não).
+          // Para servidores antigos sem esse campo, cai no sinal de erro 5xx.
+          const transient = err.data?.retryable ?? ([500, 502, 503, 504].includes(err.status) || /HTTP\s*5\d\d/.test(err.message || ""));
           if (run.aborted || attempt >= 3 || !transient || err.data?.limit) throw err;
           run.status = `Provedor instável — tentando de novo (${attempt + 1}/3)`;
           touch();

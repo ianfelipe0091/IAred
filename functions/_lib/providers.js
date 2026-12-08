@@ -247,9 +247,10 @@ export function describeHTTPError(err) {
     case err.status === 404:
       return `Modelo ou endereço não encontrado no provedor (HTTP 404)${detail}`;
     case err.status === 429:
-      return "Limite de uso do provedor atingido. Aguarde alguns segundos e tente de novo.";
+      // O provedor costuma explicar o motivo real (ex.: limite diário do plano grátis): mostre-o.
+      return err.message ? `Limite do provedor atingido: ${err.message}` : "Limite de uso do provedor atingido. Aguarde alguns segundos e tente de novo.";
     case err.status >= 500:
-      return `O provedor de IA está instável (HTTP ${err.status}). Tente de novo em instantes.`;
+      return `O provedor de IA está instável (HTTP ${err.status})${err.message ? `: ${err.message}` : "."} Tente de novo em instantes.`;
     case err.status === 0:
       return `O provedor interrompeu a resposta${detail}`;
     default:
