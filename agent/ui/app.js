@@ -497,6 +497,14 @@ function callDetail(name, args = {}) {
   return "";
 }
 
+// Tempo em segundos → "8s", "1m 23s", "1h 02m".
+const fmtDur = (ms) => {
+  const t = Math.max(0, Math.round(ms / 1000));
+  if (t < 60) return `${t}s`;
+  if (t < 3600) return `${Math.floor(t / 60)}m ${String(t % 60).padStart(2, "0")}s`;
+  return `${Math.floor(t / 3600)}h ${String(Math.floor((t % 3600) / 60)).padStart(2, "0")}m`;
+};
+
 const nearBottom = () => els.thread.scrollHeight - els.thread.scrollTop - els.thread.clientHeight < 160;
 
 // Frases da linha do tempo: o que cada ferramenta fez (passado) e o resumo do bloco.
@@ -529,6 +537,20 @@ const NOUNS = {
   schedule_task: ["agendou uma tarefa", "agendou %n tarefas"],
 };
 const PENDING_VERBS = { run_command: "Quer executar", http_request: "Quer enviar a requisição", schedule_task: "Quer agendar", delete_scheduled_task: "Quer remover uma tarefa agendada" };
+// Rótulo ao vivo do que o agente está fazendo AGORA — por código, sem gastar tokens.
+const RUNNING = {
+  system_info: "Verificando o sistema", list_processes: "Vendo os processos", network_connections: "Checando a rede",
+  read_logs: "Lendo os logs", list_directory: "Listando a pasta", read_file: "Lendo o arquivo", search_files: "Procurando arquivos",
+  run_command: "Executando", fetch_url: "Abrindo a página", http_request: "Fazendo a requisição", schedule_task: "Agendando a tarefa",
+  list_scheduled_tasks: "Vendo as tarefas", delete_scheduled_task: "Removendo a tarefa",
+};
+const COMPUTER_RUNNING = { screenshot: "Olhando a tela", click: "Clicando na tela", double_click: "Clique duplo na tela", right_click: "Abrindo o menu", move: "Movendo o mouse", drag: "Arrastando na tela", type: "Digitando", key: "Usando o teclado", scroll: "Rolando a tela" };
+function runningLabel(call) {
+  if (call.name === "computer") return COMPUTER_RUNNING[call.arguments?.action] || "Mexendo na tela";
+  const base = RUNNING[call.name] || toolLabel(call.name);
+  const detail = callDetail(call.name, call.arguments);
+  return detail ? `${base}: ${detail.length > 48 ? detail.slice(0, 48) + "…" : detail}` : base;
+}
 const verbOf = (call, status = "done") =>
   call.invalid ? "Chamada inválida" : (status === "pending" && PENDING_VERBS[call.name]) || (status === "running" && call.name === "run_command" ? "Executando" : VERBS[call.name] || toolLabel(call.name));
 function summarize(calls) {
@@ -601,7 +623,7 @@ function renderThread(forceScroll = false) {
   flush();
   const awaiting = Object.values(state.calls).some((x) => x.pending && x.conv === conv.id);
   if (run && !run.aborted && !awaiting) {
-    html.push(`${sign()}<div class="typing"><span class="typing-orb"></span><em>${escapeHtml(run.status || "Pensando")}</em></div>`);
+    html.push(`${sign()}<div class="typing"><span class="typing-orb"></span><em>${escapeHtml(run.status || "Pensando")}</em><span class="run-timer" id="run-timer">${run.startedAt ? fmtDur(Date.now() - run.startedAt) : ""}</span></div>`);
   }
   els.messages.innerHTML = html.join("");
   if (stick) els.thread.scrollTop = els.thread.scrollHeight;
@@ -612,6 +634,7 @@ function answer(text, i, m) {
   return `<div class="msg assistant"><div class="answer">
     <div class="prose">${renderMarkdown(text)}</div>
     <div class="msg-actions">
+      ${m.tookMs ? `<span class="took" title="Tempo que a KIRA levou neste pedido">${icon("clock")} ${fmtDur(m.tookMs)}</span>` : ""}
       <button class="mini" data-copy-msg="${i}" title="Copiar resposta">${icon("copy")}</button>
       <button class="mini ${fb === "up" ? "on" : ""}" data-fb="up" data-i="${i}" title="Boa resposta">${icon("thumbUp")}</button>
       <button class="mini ${fb === "down" ? "on" : ""}" data-fb="down" data-i="${i}" title="Resposta ruim">${icon("thumbDown")}</button>
@@ -806,10 +829,16 @@ const MAX_REPEATS = 2; // a mesma chamada idêntica roda no máximo 2 vezes por 
 const MAX_IDLE_STEPS = 3; // passos seguidos sem nenhuma ação nova encerram o ciclo
 
 async function runAgent(conv, { scheduled = false, model } = {}) {
-  const run = { aborted: false, status: "Pensando" };
+  const run = { aborted: false, status: "Pensando", startedAt: Date.now() };
   const repeats = new Map(); // assinatura → vezes executada neste pedido
   let idle = 0;
   state.runs.set(conv.id, run);
+  // Atualiza só o número do cronômetro a cada segundo (não redesenha a conversa).
+  run.timer = setInterval(() => {
+    if (state.currentId !== conv.id) return;
+    const el = document.getElementById("run-timer");
+    if (el) el.textContent = fmtDur(Date.now() - run.startedAt);
+  }, 1000);
   const touch = () => {
     conv.updatedAt = Date.now();
     saveConvs();
@@ -860,7 +889,7 @@ async function runAgent(conv, { scheduled = false, model } = {}) {
       let fresh = 0;
       for (const call of calls) {
         if (run.aborted) break;
-        run.status = toolLabel(call.name);
+        run.status = runningLabel(call);
         touch();
         let result;
         const sig = signature(call);
@@ -909,7 +938,10 @@ async function runAgent(conv, { scheduled = false, model } = {}) {
     const when = data.retryAt ? ` Tente de novo às ${new Date(data.retryAt).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}.` : "";
     conv.messages.push({ role: "note", kind: "error", content: `${err.message}${when}` });
   } finally {
+    clearInterval(run.timer);
     state.runs.delete(conv.id);
+    const answered = [...conv.messages].reverse().find((m) => m.role === "assistant" && m.content?.trim());
+    if (answered) answered.tookMs = Date.now() - run.startedAt;
     touch();
   }
   const last = [...conv.messages].reverse().find((m) => m.role === "assistant" && m.content?.trim());
