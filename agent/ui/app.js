@@ -3,7 +3,7 @@
 import { icon } from "./icons.js";
 import { escapeHtml, renderMarkdown } from "./markdown.js";
 import { completeLocal, detectLocalModels } from "./local.js";
-import { compactHistory } from "./toolcalls.js";
+import { COMPACT_PREFIX, COMPACT_REQUEST, COMPACT_SYSTEM, compactHistory, stripImages } from "./toolcalls.js";
 
 const $ = (s) => document.querySelector(s);
 const SERVER = "https://kira-cb0.pages.dev";
@@ -18,6 +18,7 @@ const els = {
   app: $("#app"), convList: $("#conv-list"), search: $("#search"), convTitle: $("#conv-title"), model: $("#model"),
   modelBtn: $("#model-btn"), modelLabel: $("#model-label"), thread: $("#thread"), welcome: $("#welcome"), greeting: $("#greeting"),
   messages: $("#messages"), starters: $("#starters"), composer: $("#composer"), input: $("#input"), send: $("#send"),
+  ctxBanner: $("#ctx-banner"), ctxMeter: $("#ctx-meter"),
   main: $("#main"), plus: $("#plus"), menu: $("#menu"), settings: $("#settings"), modes: $("#modes"), taskList: $("#task-list"), taskCount: $("#task-count"),
 };
 
@@ -61,6 +62,7 @@ const MODES = {
 };
 
 const state = {
+  openSummaries: new Set(), // resumos de compactação abertos (sobrevivem ao redesenho)
   info: null,
   session: store.get("session", null),
   models: [],
@@ -93,6 +95,7 @@ function toast(text, kind = "") {
   $("#toasts").appendChild(el);
   setTimeout(() => el.classList.add("out"), 3200);
   setTimeout(() => el.remove(), 3600);
+  return el;
 }
 
 function hydrateIcons(root = document) {
@@ -618,6 +621,9 @@ function renderThread(forceScroll = false) {
         group.calls.push(...m.tool_calls);
         group.items.push(...m.tool_calls.map((call) => ({ type: "call", call })));
       }
+    } else if (m.role === "note" && m.kind === "compact") {
+      flush();
+      html.push(`<details class="compact-note" data-ci="${i}" ${state.openSummaries.has(`${conv.id}:${i}`) ? "open" : ""}><summary>${icon("note")}<span>${escapeHtml(m.content)}</span><em>ver resumo</em></summary><div class="compact-summary prose">${renderMarkdown(m.summary || "")}</div></details>`);
     } else if (m.role === "note") {
       flush();
       html.push(`<div class="note ${m.kind || ""}">${m.kind === "error" ? icon("warn") : icon("note")}<span>${escapeHtml(m.content)}</span></div>`);
@@ -806,6 +812,7 @@ function updateComposer() {
   els.send.classList.toggle("stop", stop);
   els.send.disabled = !run && !hasText;
   els.input.placeholder = run ? "Mande uma mensagem para ajustar ou mudar o rumo…" : "Peça qualquer coisa à KIRA…";
+  renderContext();
 }
 
 // Mensagem mandada enquanto o agente trabalha: vai para a fila e entra no próximo passo.
@@ -849,6 +856,151 @@ const signature = (call) => `${call.name}:${JSON.stringify(sortKeys(call.argumen
 const MAX_REPEATS = 2; // a mesma chamada idêntica roda no máximo 2 vezes por pedido
 const MAX_IDLE_STEPS = 3; // passos seguidos sem nenhuma ação nova encerram o ciclo
 
+// ---------------- Contexto de cada conversa ----------------
+// Cada conversa tem o seu contexto: o modelo vê o resumo da última compactação (se houver) e tudo o
+// que veio depois. Quando enche, a conversa é compactada: o modelo escreve um resumo do que importa e
+// o histórico antigo continua na tela, mas sai do contexto. Como no Claude.
+const CONTEXT_CHARS = 400_000; // ~100 mil tokens: acima disso o agente fica lento e caro
+const LOCAL_CONTEXT_CHARS = 64_000; // modelos locais (Ollama) têm contexto bem menor
+const CONTEXT_BASE = 12_000; // instruções do sistema e descrição das ferramentas, enviadas todo passo
+const ASK_AT = 0.6; // a partir daqui, pergunta se quer compactar
+const AUTO_AT = 0.9; // a partir daqui, compacta sozinho antes de mandar
+const SLOW_STEP_MS = 20_000; // passos mais lentos que isso (mediana) contam como "ficando lento"
+const SLOW_ASK_AT = 0.3; // com lentidão, já pergunta a partir daqui
+const KEEP_TOOL_CHARS = 4000; // depois de compactar, saídas antigas ficam guardadas só até aqui
+
+const forModel = ({ thinking, feedback, thumb, thumbs, tookMs, ...m }) => m;
+function lastCompactIndex(messages) {
+  for (let i = messages.length - 1; i >= 0; i--) if (messages[i].role === "note" && messages[i].kind === "compact") return i;
+  return -1;
+}
+// O que vai para o modelo: resumo da última compactação + o que veio depois dela.
+function modelHistory(messages) {
+  const i = lastCompactIndex(messages);
+  const rest = messages.slice(i + 1).filter((m) => m.role !== "note").map(forModel);
+  if (i < 0) return rest;
+  const head = [{ role: "user", content: `${COMPACT_PREFIX}\n\n${messages[i].summary}` }];
+  if (!rest.length || rest[0].role === "user") head.push({ role: "assistant", content: "Entendido. Tenho o contexto e sigo daqui." });
+  return [...head, ...rest];
+}
+const msgChars = (m) => (typeof m.content === "string" ? m.content.length : 0) + (m.tool_calls?.length ? JSON.stringify(m.tool_calls).length : 0);
+// Fração do contexto em uso (0 a 1+). Imagens: só as 2 mais recentes vão, ~1000 tokens cada.
+function contextUse(conv) {
+  if (!conv?.messages.length) return 0;
+  const hist = modelHistory(conv.messages);
+  let chars = CONTEXT_BASE;
+  let imgs = 0;
+  for (const m of hist) {
+    chars += msgChars(m);
+    imgs += (m.images?.length || 0) + (m.image ? 1 : 0);
+  }
+  chars += Math.min(imgs, 2) * 4000;
+  return chars / (localEngineOf(modelOf(conv)) ? LOCAL_CONTEXT_CHARS : CONTEXT_CHARS);
+}
+
+// Onde cortar: o fim "vivo" fica fora do resumo e continua literal (o último passo do agente, com
+// a chamada e os resultados, ou os pedidos novos do usuário que ainda não foram respondidos).
+function compactCut(messages) {
+  let cut = messages.length;
+  while (cut > 0 && messages[cut - 1].role === "tool") cut--;
+  if (cut < messages.length && messages[cut - 1]?.role === "assistant") return cut - 1;
+  cut = messages.length;
+  while (cut > 0 && (messages[cut - 1].role === "user" || messages[cut - 1].role === "note")) cut--;
+  while (cut < messages.length && messages[cut].role === "note") cut++;
+  return cut;
+}
+
+// Compacta a conversa: pede ao modelo um resumo do histórico e marca o ponto na conversa.
+// `wait` deixa o botão de parar cancelar na hora (vem do runAgent).
+async function compactConv(conv, { auto = false, wait = (p) => p, onRequest } = {}) {
+  const msgs = conv.messages;
+  const prev = lastCompactIndex(msgs);
+  const cut = compactCut(msgs);
+  const fresh = msgs.slice(prev + 1, cut).filter((m) => m.role !== "note");
+  if (fresh.length < 2) return false; // nada novo para resumir
+  const before = Math.min(100, Math.round(contextUse(conv) * 100));
+  const hist = modelHistory(msgs.slice(0, cut));
+  const model = modelOf(conv);
+  const localEng = localEngineOf(model);
+  const reqId = uid();
+  onRequest?.(reqId);
+  const res = await wait(
+    localEng
+      ? completeLocal(
+          localEng,
+          { system: COMPACT_SYSTEM, messages: [...compactHistory(stripImages(hist), { budget: LOCAL_CONTEXT_CHARS }).messages, { role: "user", content: COMPACT_REQUEST }], tools: [] },
+          (r) => window.kira.request({ ...r, id: reqId }),
+        )
+      : api("/api/agent/step", { model, messages: hist, purpose: "compact", timezone: TZ }, { id: reqId }),
+  );
+  if (!res || typeof res !== "object") return false; // parado pelo usuário
+  const summary = stripToolMarkup(res.content).trim();
+  if (summary.length < 40) throw new Error("O modelo não devolveu um resumo utilizável.");
+  // O histórico antigo continua na tela, mas mais leve no armazenamento.
+  for (const m of msgs.slice(0, cut)) {
+    if (m.role === "tool" && typeof m.content === "string" && m.content.length > KEEP_TOOL_CHARS) m.content = `${m.content.slice(0, KEEP_TOOL_CHARS)}\n[… saída encurtada depois da compactação]`;
+    if (m.image) delete m.image;
+    if (m.images) delete m.images;
+    if (m.thinking?.length > 4000) m.thinking = `${m.thinking.slice(0, 4000)}…`;
+  }
+  msgs.splice(cut, 0, {
+    role: "note",
+    kind: "compact",
+    auto,
+    at: Date.now(),
+    summary: summary.slice(0, 30000),
+    content: auto ? `Conversa compactada automaticamente (o contexto estava em ${before}%).` : "Conversa compactada.",
+  });
+  conv.compactAsk = 0;
+  conv.slowMs = 0;
+  conv.updatedAt = Date.now();
+  saveConvs();
+  return true;
+}
+
+// Medidor no composer + aviso perguntando se quer compactar.
+function renderContext() {
+  const conv = current();
+  const use = contextUse(conv);
+  const pct = Math.min(100, Math.round(use * 100));
+  const meter = els.ctxMeter;
+  meter.hidden = !conv?.messages.length;
+  if (!meter.hidden) {
+    meter.style.setProperty("--p", pct);
+    meter.dataset.level = use >= AUTO_AT ? "full" : use >= ASK_AT ? "high" : "ok";
+    meter.title = `Contexto desta conversa: ${pct}% usado.${use >= AUTO_AT ? " Vai compactar sozinho no próximo envio." : ""}\nClique para compactar agora.`;
+    meter.querySelector("span").textContent = state.compacting === conv.id ? "compactando…" : `${pct}%`;
+    meter.classList.toggle("busy", state.compacting === conv.id);
+  }
+  const run = conv ? runOf(conv.id) : null;
+  const slow = conv?.slowMs && use >= SLOW_ASK_AT;
+  const ask = conv && !run && !state.compacting && use < AUTO_AT && (use >= ASK_AT || slow) && pct >= (conv.compactAsk || 0) + 15;
+  els.ctxBanner.hidden = !ask;
+  if (ask) {
+    const why = slow
+      ? `As respostas estão demorando (~${Math.round(conv.slowMs / 1000)} s por passo) e esta conversa já usa ${pct}% do contexto.`
+      : `Esta conversa já usa ${pct}% do contexto e o agente tende a ficar mais lento e caro.`;
+    els.ctxBanner.querySelector("p").textContent = `${why} Compactar resume o histórico e mantém o essencial.`;
+  }
+}
+
+async function compactNow(conv = current()) {
+  if (!conv || runOf(conv.id) || state.compacting) return;
+  state.compacting = conv.id;
+  renderContext();
+  const t = toast("Compactando a conversa… o modelo está resumindo o histórico.");
+  try {
+    const done = await compactConv(conv);
+    toast(done ? "Conversa compactada. O agente segue com um resumo do que veio antes." : "Ainda não tem o que compactar nesta conversa.");
+  } catch (err) {
+    toast(`Não deu para compactar: ${err.message}`, "error");
+  } finally {
+    t?.remove?.();
+    state.compacting = null;
+    refresh(conv);
+  }
+}
+
 async function runAgent(conv, { scheduled = false, model } = {}) {
   const run = { aborted: false, status: "Pensando", startedAt: Date.now(), queue: [] }; // queue: mensagens mandadas no meio da tarefa
   const STOP = Symbol("parado");
@@ -856,6 +1008,8 @@ async function runAgent(conv, { scheduled = false, model } = {}) {
   const orStop = (p) => Promise.race([p, run.stopped.then(() => STOP)]);
   const repeats = new Map(); // assinatura → vezes executada neste pedido
   let idle = 0;
+  let compactedAt = -99; // passo da última compactação automática (não repete em seguida)
+  const stepMs = []; // tempo de resposta do modelo em cada passo (para perceber lentidão)
   state.runs.set(conv.id, run);
   // Atualiza só o número do cronômetro a cada segundo (não redesenha a conversa).
   run.timer = setInterval(() => {
@@ -879,11 +1033,23 @@ async function runAgent(conv, { scheduled = false, model } = {}) {
         conv.messages.push({ role: "note", content: `O pedido passou de ${Math.round(MAX_RUN_MS / 60000)} minutos e o KIRA parou para você conferir. Mande "continue" para seguir.` });
         break;
       }
+      // Contexto cheio: compacta sozinho antes de mandar (resumo do histórico, como no Claude).
+      if (contextUse(conv) >= AUTO_AT && step - compactedAt > 3) {
+        compactedAt = step;
+        run.status = "Compactando a conversa para caber no contexto";
+        touch();
+        try {
+          await compactConv(conv, { auto: true, wait: orStop, onRequest: (id) => (run.reqId = id) });
+        } catch (err) {
+          if (!run.aborted) console.warn("[KIRA] compactação automática falhou; segue com o histórico encurtado", err);
+        }
+        if (run.aborted) break;
+      }
       run.status = step ? "Analisando os resultados" : "Pensando";
       touch();
       const body = {
         model: model || modelOf(conv),
-        messages: compactHistory(conv.messages.filter((m) => m.role !== "note").map(({ thinking, feedback, thumb, thumbs, tookMs, ...m }) => m)).messages,
+        messages: compactHistory(modelHistory(conv.messages)).messages,
         tools: activeTools(),
         system: { platform: state.info.platform, release: state.info.release, arch: state.info.arch, shell: state.info.shell },
         timezone: TZ,
@@ -893,6 +1059,7 @@ async function runAgent(conv, { scheduled = false, model } = {}) {
       const localEng = localEngineOf(body.model);
       // Erros 5xx costumam ser passageiros: tenta de novo sozinho, com espera crescente. Limite não repete.
       let res;
+      const sentAt = Date.now();
       for (let attempt = 0; ; attempt++) {
         try {
           run.reqId = uid();
@@ -915,6 +1082,7 @@ async function runAgent(conv, { scheduled = false, model } = {}) {
         }
       }
       if (run.aborted || res === STOP || !res) break;
+      stepMs.push(Date.now() - sentAt);
       const d = res.diagnostics;
       if (d && (d.recovered || d.invalid?.length || d.incomplete?.length || d.dropped?.length || d.markupInText)) console.info("[KIRA toolcalls]", d);
       // Ids repetidos entre passos (alguns provedores reiniciam em "call_0") ganham um id novo.
@@ -988,6 +1156,12 @@ async function runAgent(conv, { scheduled = false, model } = {}) {
     state.runs.delete(conv.id);
     const answered = [...conv.messages].reverse().find((m) => m.role === "assistant" && m.content?.trim());
     if (answered) answered.tookMs = Date.now() - run.startedAt;
+    // Lentidão: mediana dos últimos passos. Serve para sugerir a compactação.
+    if (stepMs.length >= 3) {
+      const last = stepMs.slice(-5).sort((a, b) => a - b);
+      const median = last[Math.floor(last.length / 2)];
+      conv.slowMs = median >= SLOW_STEP_MS ? median : 0;
+    }
     touch();
   }
   const last = [...conv.messages].reverse().find((m) => m.role === "assistant" && m.content?.trim());
@@ -1025,6 +1199,7 @@ els.composer.addEventListener("submit", (e) => {
   if (!text && !state.pending.length) return;
   els.input.value = "";
   autosize();
+  if (/^\/compact(ar)?$/i.test(text)) return compactNow();
   sendMessage(text);
 });
 
@@ -1036,6 +1211,30 @@ function autosize() {
   updateComposer();
 }
 els.input.addEventListener("input", autosize);
+els.ctxMeter.addEventListener("click", () => compactNow());
+els.messages.addEventListener(
+  "toggle",
+  (e) => {
+    const d = e.target.closest?.(".compact-note");
+    if (!d || !state.currentId) return;
+    const key = `${state.currentId}:${d.dataset.ci}`;
+    if (d.open) state.openSummaries.add(key);
+    else state.openSummaries.delete(key);
+  },
+  true,
+);
+els.ctxBanner.addEventListener("click", (e) => {
+  const b = e.target.closest("[data-ctx]");
+  if (!b) return;
+  const conv = current();
+  if (b.dataset.ctx === "yes") return compactNow(conv);
+  // "Agora não": só pergunta de novo quando crescer mais 15 pontos.
+  if (conv) {
+    conv.compactAsk = Math.min(100, Math.round(contextUse(conv) * 100));
+    saveConvs();
+  }
+  renderContext();
+});
 els.input.addEventListener("keydown", (e) => {
   if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
     e.preventDefault();
@@ -1072,8 +1271,9 @@ els.starters.addEventListener("click", (e) => {
 });
 // "+": atalhos que preenchem o campo (para completar antes de enviar).
 els.plus.addEventListener("click", () =>
-  openMenu(els.plus, [{ value: "__img", icon: "image", label: "Anexar imagem", desc: "Mande uma foto ou print para o modelo analisar." }, { sep: "Atalhos" }, ...STARTERS.map((s, i) => ({ value: String(i), icon: s.icon, label: s.title, desc: s.text }))], (v) => {
+  openMenu(els.plus, [{ value: "__img", icon: "image", label: "Anexar imagem", desc: "Mande uma foto ou print para o modelo analisar." }, ...(current()?.messages.length ? [{ value: "__compact", icon: "note", label: "Compactar conversa", desc: "Resume o histórico para o agente ficar mais rápido (/compactar)." }] : []), { sep: "Atalhos" }, ...STARTERS.map((s, i) => ({ value: String(i), icon: s.icon, label: s.title, desc: s.text }))], (v) => {
     if (v === "__img") return $("#file-input").click();
+    if (v === "__compact") return compactNow();
     els.input.value = STARTERS[Number(v)].text;
     autosize();
     els.input.focus();

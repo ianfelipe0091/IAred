@@ -63,6 +63,10 @@
       </section>
 
       <div class="dock">
+        <div class="ctx-banner" id="ctx-banner" hidden>
+          <p></p>
+          <div class="ctx-actions"><button type="button" class="btn primary small" data-ctx="yes">Compactar agora</button><button type="button" class="btn ghost small" data-ctx="no">Agora não</button></div>
+        </div>
         <form class="composer" id="composer">
           <input type="file" id="file-input" accept="image/*" multiple hidden />
           <div class="attachments" id="attachments" hidden></div>
@@ -70,6 +74,7 @@
           <div class="composer-bar">
             <button type="button" class="cbtn" id="plus" title="Atalhos" data-icon="plus"></button>
             <span class="bar-space"></span>
+            <button type="button" class="ctx-meter" id="ctx-meter" hidden><i></i><span>0%</span></button>
             <button type="button" class="pill" id="model-btn" title="Modelo desta conversa"><span class="model-ic" data-icon="sparkle"></span><span id="model-label">Modelo</span><span class="pill-chev" data-icon="chevron"></span></button>
             <select id="model" class="sr-select" tabindex="-1" aria-hidden="true"></select>
             <button class="send" id="send" type="submit" title="Enviar (Enter)"></button>

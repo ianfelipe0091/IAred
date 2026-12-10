@@ -455,3 +455,25 @@ button.tl-line:hover { color: var(--text); }
 .msg.user.queued .bubble { opacity: .75; border: 1px dashed var(--border-2); }
 .queued-tag { display: flex; align-items: center; gap: 4px; margin-top: 4px; font-size: 11.5px; color: var(--muted); }
 .queued-tag svg { width: 12px; height: 12px; }
+
+/* Contexto da conversa: medidor, aviso para compactar e nota de compactação. */
+.ctx-meter { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 8px; border-radius: 999px; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; transition: background .12s, color .12s; }
+.ctx-meter:hover { background: var(--surface-2); color: var(--text); }
+.ctx-meter i { width: 14px; height: 14px; border-radius: 50%; background: conic-gradient(var(--ring, var(--text-2)) calc(var(--p, 0) * 1%), var(--border-2) 0); -webkit-mask: radial-gradient(circle, transparent 3.5px, #000 4px); mask: radial-gradient(circle, transparent 3.5px, #000 4px); }
+.ctx-meter[data-level="high"] { --ring: var(--warn); color: var(--warn); }
+.ctx-meter[data-level="full"] { --ring: var(--danger); color: var(--danger); }
+.ctx-banner { display: flex; align-items: center; gap: 12px; margin-bottom: 8px; padding: 10px 12px 10px 14px; border-radius: 14px; border: 1px solid color-mix(in srgb, var(--warn) 30%, var(--border-2)); background: color-mix(in srgb, var(--warn) 7%, var(--surface)); font-size: 13px; color: var(--text-2); }
+.ctx-banner[hidden] { display: none; }
+.ctx-banner p { margin: 0; flex: 1; }
+.ctx-actions { display: flex; gap: 6px; flex: none; }
+@media (max-width: 640px) { .ctx-banner { flex-direction: column; align-items: stretch; } .ctx-actions { justify-content: flex-end; } }
+.compact-note { width: 100%; border-radius: 10px; background: var(--surface-2); color: var(--text-2); font-size: 13px; }
+.compact-note summary { display: flex; align-items: center; gap: 8px; padding: 7px 12px; cursor: pointer; list-style: none; }
+.compact-note summary::-webkit-details-marker { display: none; }
+.compact-note summary svg { width: 15px; height: 15px; flex: none; }
+.compact-note summary span { flex: 1; }
+.compact-note summary em { font-style: normal; color: var(--muted); font-size: 12px; }
+.compact-note[open] summary em { visibility: hidden; }
+.compact-summary { padding: 2px 14px 12px; border-top: 1px solid var(--border-2); }
+.ctx-meter.busy { pointer-events: none; }
+.ctx-meter.busy i { animation: spin 1s linear infinite; }
