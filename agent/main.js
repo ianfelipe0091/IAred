@@ -10,7 +10,7 @@ const crypto = require("node:crypto");
 const tools = require("./tools.js");
 const { nextRun } = require("./schedule.js");
 const updater = require("./updater.js");
-const { runComputer } = require("./computer.js");
+const { runComputer, permissionStatus, resetPermissions, openPermissionPane } = require("./computer.js");
 
 let win = null;
 let tray = null;
@@ -160,6 +160,15 @@ ipcMain.handle("net:request", async (_e, { url, method = "GET", headers = {}, bo
   }
 });
 ipcMain.handle("net:abort", (_e, id) => inflight.get(String(id))?.abort());
+
+// Permissões do macOS (Gravação de Tela e Acessibilidade).
+ipcMain.handle("perm:status", () => permissionStatus());
+ipcMain.handle("perm:reset", () => resetPermissions());
+ipcMain.handle("perm:open", (_e, which) => openPermissionPane(which === "control" ? "control" : "screen"));
+ipcMain.handle("app:relaunch", () => {
+  app.relaunch();
+  app.exit(0);
+});
 
 // ---------------- Atualização ----------------
 

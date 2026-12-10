@@ -1,7 +1,7 @@
 {
   "name": "kira-agent",
   "productName": "KIRA Agent",
-  "version": "1.7.0",
+  "version": "1.7.1",
   "description": "KIRA Agent: os modelos do KIRA como agente no seu computador (depuração, segurança e tarefas agendadas).",
   "homepage": "https://kira-cb0.pages.dev",
   "repository": {

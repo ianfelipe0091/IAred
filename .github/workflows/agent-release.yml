@@ -1,5 +1,6 @@
 # Gera os instaladores do KIRA Agent: Windows (x64), macOS (universal), Linux x86_64 e Linux ARM64.
-# Uma tag ou release "agent-v*" (ex.: agent-v1.1.1) publica os instaladores na página de Releases.
+# Uma tag "agent-v*" (ex.: agent-v1.1.1) publica os instaladores na página de Releases. Criar a release
+# pelo GitHub com uma tag nova já cria a tag, então o build roda uma vez só.
 # Mudanças em agent/ só compilam e testam (sem publicar nada).
 name: KIRA Agent - instaladores
 
@@ -8,8 +9,6 @@ on:
     tags: ["agent-v*"]
     branches: ["claude/tender-dirac-twvlok"]
     paths: ["agent/**", ".github/workflows/agent-release.yml"]
-  release:
-    types: [published]
   workflow_dispatch:
 
 permissions:

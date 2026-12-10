@@ -1,12 +1,12 @@
 // Ver e controlar a tela (ferramenta "computer"): print da tela, mouse e teclado, como uma pessoa.
 // Sem dependências nativas: cada sistema usa o que já tem.
-//   macOS   → print pelo Electron; mouse via CoreGraphics (JavaScript for Automation); teclado via System Events.
+//   macOS   → print pelo Electron; mouse via CoreGraphics (JavaScript for Automation); teclado também via CoreGraphics (sem System Events).
 //   Windows → print pelo Electron; mouse via user32.dll (PowerShell); teclado via SendKeys.
 //   Linux   → print pelo Electron; mouse e teclado via xdotool (X11).
 // Coordenadas: o modelo usa pixels do último print; aqui viram coordenadas da tela.
 "use strict";
 
-const { desktopCapturer, screen, systemPreferences, shell, clipboard } = require("electron");
+const { app, desktopCapturer, screen, systemPreferences, shell, clipboard } = require("electron");
 const { execFile } = require("node:child_process");
 
 const IS_MAC = process.platform === "darwin";
@@ -25,21 +25,63 @@ function run(cmd, args, env = {}, timeout = 20_000) {
 
 // ---------------- Permissões do macOS ----------------
 
+// O app não tem assinatura fixa da Apple, então o macOS guarda a permissão presa à versão exata que
+// foi liberada. Depois de uma atualização, o KIRA continua "ativado" nos Ajustes, mas a permissão é da
+// versão antiga: é preciso redefinir (tirar e pôr de novo). E a Gravação de Tela só vale depois de
+// reabrir o app. Por isso: pede uma vez por sessão (sem insistir) e explica como resolver.
+const BUNDLE_ID = "dev.kira.agent";
+const PANES = { screen: "Privacy_ScreenCapture", control: "Privacy_Accessibility" };
+const asked = { screen: false, control: false };
+const STALE_HINT =
+  'Se o KIRA Agent já aparece ativado nessa lista, é porque o app foi atualizado e o macOS guardou a permissão da versão antiga: no KIRA, abra Configurações → Permissões do Mac e clique em "Redefinir permissões".';
+const WAIT_HINT = "Avise o usuário e espere ele confirmar que liberou; não tente esta ação de novo antes disso.";
+
+const openPermissionPane = (which) => shell.openExternal(`x-apple.systempreferences:com.apple.preference.security?${PANES[which] || PANES.screen}`);
+const registerScreen = () => desktopCapturer.getSources({ types: ["screen"], thumbnailSize: { width: 1, height: 1 } }).catch(() => {});
+
+function permissionStatus() {
+  if (!IS_MAC) return { mac: false };
+  const where = app.getAppPath();
+  return {
+    mac: true,
+    screen: systemPreferences.getMediaAccessStatus("screen") === "granted",
+    control: systemPreferences.isTrustedAccessibilityClient(false),
+    // Aberto de dentro do .dmg ou de Downloads (o macOS roda de um lugar temporário): permissões não ficam.
+    outsideApplications: where.includes("/AppTranslocation/") || where.startsWith("/Volumes/"),
+  };
+}
+
+// Apaga as permissões antigas do KIRA e pede de novo para esta versão.
+async function resetPermissions() {
+  if (!IS_MAC) return permissionStatus();
+  for (const service of ["ScreenCapture", "Accessibility"]) await run("tccutil", ["reset", service, BUNDLE_ID]).catch(() => {});
+  asked.screen = asked.control = true;
+  await registerScreen(); // coloca esta versão na lista de Gravação de Tela
+  systemPreferences.isTrustedAccessibilityClient(true); // e na de Acessibilidade (mostra o pedido do sistema)
+  openPermissionPane("screen");
+  return permissionStatus();
+}
+
 async function ensureScreenPermission() {
   if (!IS_MAC || systemPreferences.getMediaAccessStatus("screen") === "granted") return;
-  // A primeira tentativa de captura coloca o KIRA na lista de Gravação de Tela.
-  await desktopCapturer.getSources({ types: ["screen"], thumbnailSize: { width: 1, height: 1 } }).catch(() => {});
-  shell.openExternal("x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture");
+  if (!asked.screen) {
+    asked.screen = true;
+    await registerScreen();
+    openPermissionPane("screen");
+  }
   throw new Error(
-    "O macOS ainda não deixou o KIRA ver a tela. Abri os Ajustes: em Privacidade e Segurança → Gravação de Tela, ative o KIRA Agent e reabra o app.",
+    `O macOS ainda não deixou o KIRA ver a tela. Em Ajustes → Privacidade e Segurança → Gravação de Tela, ative o KIRA Agent e reinicie o KIRA (Configurações → Permissões do Mac → Reiniciar o KIRA): essa permissão só vale depois de reabrir o app. ${STALE_HINT} ${WAIT_HINT}`,
   );
 }
 
 function ensureControlPermission() {
   if (!IS_MAC || systemPreferences.isTrustedAccessibilityClient(false)) return;
-  systemPreferences.isTrustedAccessibilityClient(true); // mostra o pedido do sistema
+  if (!asked.control) {
+    asked.control = true;
+    systemPreferences.isTrustedAccessibilityClient(true); // mostra o pedido do sistema (uma vez)
+  }
   throw new Error(
-    "O macOS ainda não deixou o KIRA usar o mouse e o teclado. Em Ajustes → Privacidade e Segurança → Acessibilidade, ative o KIRA Agent e tente de novo.",
+    `O macOS ainda não deixou o KIRA usar o mouse e o teclado. Em Ajustes → Privacidade e Segurança → Acessibilidade, ative o KIRA Agent. ${STALE_HINT} ${WAIT_HINT}`,
   );
 }
 
@@ -118,12 +160,47 @@ else if (act === "drag") { const b = p(g("KX2"), g("KY2")); post(5, a, 0); post(
 else if (act === "scroll") { post(5, a, 0); const e = $.CGEventCreateScrollWheelEvent(null, 1, 1, Number(g("KDY"))); $.CGEventPost(0, e); }
 `;
 
+// Teclado também pelo CoreGraphics: não passa pelo "System Events", então não precisa da permissão
+// extra de Automação (que o macOS nega em silêncio em apps sem assinatura). Só Acessibilidade.
+const MAC_KEY = `
+ObjC.import("CoreGraphics");
+const env = $.NSProcessInfo.processInfo.environment;
+const g = (k) => { const v = env.objectForKey(k); return v.isNil() ? "" : ObjC.unwrap(v); };
+const code = Number(g("KCODE")), flags = Number(g("KFLAGS") || 0);
+const down = $.CGEventCreateKeyboardEvent(null, code, true), up = $.CGEventCreateKeyboardEvent(null, code, false);
+$.CGEventSetFlags(down, flags); $.CGEventSetFlags(up, flags);
+$.CGEventPost(0, down); delay(0.02); $.CGEventPost(0, up);
+`;
+// Códigos físicos das teclas (layout ANSI/ABNT: as letras ficam no mesmo lugar).
+const MAC_CHARS = {
+  a: 0, s: 1, d: 2, f: 3, h: 4, g: 5, z: 6, x: 7, c: 8, v: 9, b: 11, q: 12, w: 13, e: 14, r: 15, y: 16, t: 17,
+  1: 18, 2: 19, 3: 20, 4: 21, 6: 22, 5: 23, "=": 24, 9: 25, 7: 26, "-": 27, 8: 28, 0: 29, "]": 30, o: 31, u: 32,
+  "[": 33, i: 34, p: 35, l: 37, j: 38, "'": 39, k: 40, ";": 41, "\\": 42, ",": 43, "/": 44, n: 45, m: 46, ".": 47, "`": 50,
+};
+const MAC_FLAGS = { cmd: 0x100000, command: 0x100000, meta: 0x100000, super: 0x100000, ctrl: 0x40000, control: 0x40000, alt: 0x80000, option: 0x80000, shift: 0x20000 };
+
+// "cmd+shift+t" → { code, flags }. Caractere sem tecla própria (ex.: "ç", "@") e sem modificador → { text }.
+function macKeySpec(combo) {
+  const raw = String(combo).split("+").map((s) => s.trim()).filter(Boolean);
+  const last = raw.pop() || "";
+  const key = last.toLowerCase();
+  let flags = 0;
+  for (const m of raw) {
+    const f = MAC_FLAGS[m.toLowerCase()];
+    if (f === undefined) throw new Error(`Modificador desconhecido: ${m}`);
+    flags |= f;
+  }
+  if (MAC_KEYCODES[key] !== undefined) return { code: MAC_KEYCODES[key], flags };
+  if (last.length === 1 && MAC_CHARS[key] !== undefined) return { code: MAC_CHARS[key], flags: flags || (last !== key ? MAC_FLAGS.shift : 0) }; // "Cmd+C" = cmd+c; "A" sozinho = shift+a
+  if (last.length === 1 && !flags) return { text: last };
+  throw new Error(`Tecla desconhecida: ${last}`);
+}
+
 const MAC_KEYCODES = {
   enter: 36, return: 36, tab: 48, space: 49, backspace: 51, delete: 117, esc: 53, escape: 53,
   left: 123, right: 124, down: 125, up: 126, home: 115, end: 119, pageup: 116, pagedown: 121,
   f1: 122, f2: 120, f3: 99, f4: 118, f5: 96, f6: 97, f7: 98, f8: 100, f9: 101, f10: 109, f11: 103, f12: 111,
 };
-const MAC_MODS = { cmd: "command down", command: "command down", meta: "command down", super: "command down", ctrl: "control down", control: "control down", alt: "option down", option: "option down", shift: "shift down" };
 
 async function macMouse(env) {
   ensureControlPermission();
@@ -132,18 +209,9 @@ async function macMouse(env) {
 
 async function macKey(combo) {
   ensureControlPermission();
-  const parts = combo.toLowerCase().split("+").map((s) => s.trim()).filter(Boolean);
-  const key = parts.pop();
-  const mods = parts.map((m) => MAC_MODS[m]).filter(Boolean);
-  const using = mods.length ? ` using {${mods.join(", ")}}` : "";
-  const press =
-    MAC_KEYCODES[key] !== undefined
-      ? `key code ${MAC_KEYCODES[key]}${using}`
-      : key.length === 1
-        ? `keystroke "${key.replace(/["\\]/g, "\\$&")}"${using}`
-        : null;
-  if (!press) throw new Error(`Tecla desconhecida: ${key}`);
-  await run("osascript", ["-e", `tell application "System Events" to ${press}`]);
+  const spec = macKeySpec(combo);
+  if (spec.text) return typeText(spec.text);
+  await run("osascript", ["-l", "JavaScript", "-e", MAC_KEY], { KCODE: String(spec.code), KFLAGS: String(spec.flags) });
 }
 
 // ---------------- Windows ----------------
@@ -266,4 +334,4 @@ async function runComputer(args = {}) {
   return { ok: true, output: `${done} (${shot.w}x${shot.h} px; coordenadas x,y são em pixels deste print).`, image: shot.image, thumb: shot.thumb };
 }
 
-module.exports = { runComputer, toScreen, winKeys, xKey };
+module.exports = { runComputer, toScreen, winKeys, xKey, macKeySpec, permissionStatus, resetPermissions, openPermissionPane };

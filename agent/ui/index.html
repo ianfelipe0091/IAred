@@ -111,9 +111,17 @@
 
         <button class="opt-row" id="screen-toggle" type="button" role="switch">
           <span class="opt-ic" data-icon="computer"></span>
-          <span class="opt-text"><b>Ver e controlar a tela</b><small>Deixa o agente tirar print, mover o mouse, clicar e digitar, como você. Ações de clique e digitação seguem o modo acima. No macOS, libere o KIRA em Ajustes → Privacidade → Gravação de Tela e Acessibilidade.</small></span>
+          <span class="opt-text"><b>Ver e controlar a tela</b><small>Deixa o agente tirar print, mover o mouse, clicar e digitar, como você. Ações de clique e digitação seguem o modo acima.</small></span>
           <span class="switch"><i></i></span>
         </button>
+        <div class="mac-perms" id="mac-perms" hidden>
+          <p class="field-label">Permissões do Mac</p>
+          <div class="perm-row" data-perm="screen"><span class="perm-dot"></span><span class="perm-text"><b>Gravação de Tela</b><small>para ver a tela (print)</small></span><button class="btn ghost small" type="button" data-perm-open="screen">Abrir Ajustes</button></div>
+          <div class="perm-row" data-perm="control"><span class="perm-dot"></span><span class="perm-text"><b>Acessibilidade</b><small>para mexer o mouse e digitar</small></span><button class="btn ghost small" type="button" data-perm-open="control">Abrir Ajustes</button></div>
+          <p class="hint perm-warn" id="perm-where" hidden>O KIRA está rodando de dentro do instalador ou de Downloads, e assim o macOS não guarda as permissões. Arraste o KIRA Agent para a pasta <b>Aplicativos</b> e abra de lá.</p>
+          <p class="hint">Já ativou e ele continua pedindo? Depois de uma atualização o macOS guarda a permissão da versão antiga. Clique em <b>Redefinir permissões</b>, ative o KIRA Agent de novo nas duas listas e depois em <b>Reiniciar o KIRA</b> (a Gravação de Tela só vale depois de reabrir).</p>
+          <div class="perm-actions"><button class="btn ghost small" type="button" id="perm-reset">Redefinir permissões</button><button class="btn primary small" type="button" id="perm-relaunch">Reiniciar o KIRA</button></div>
+        </div>
 
         <div class="local-models">
           <p class="field-label">Modelo local (Ollama)</p>

@@ -301,6 +301,11 @@ document.addEventListener("click", (e) => {
     store.set("screen", state.screen);
     $("#screen-toggle").classList.toggle("on", state.screen);
     toast(state.screen ? "Controle da tela ligado." : "Controle da tela desligado.");
+    if (state.screen && state.info?.platform === "darwin") {
+      renderMacPerms().then((s) => {
+        if (s && (!s.screen || !s.control)) toast("Falta liberar o KIRA no macOS: veja Permissões do Mac logo abaixo.", "error");
+      });
+    }
   }
 });
 
@@ -1301,10 +1306,45 @@ $("#share-chat").addEventListener("click", (e) => shareConv(e.currentTarget));
 
 // ---------------- Configurações (permissões, tarefas, conta) ----------------
 
+// Permissões do macOS: mostra o que está liberado e ajuda a resolver (inclusive depois de atualizar).
+async function renderMacPerms() {
+  const box = $("#mac-perms");
+  if (!box || state.info?.platform !== "darwin" || !window.kira.permissions) return;
+  const s = await window.kira.permissions.status().catch(() => null);
+  if (!s?.mac) return;
+  box.hidden = false;
+  for (const key of ["screen", "control"]) {
+    const row = box.querySelector(`[data-perm="${key}"]`);
+    row.classList.toggle("ok", Boolean(s[key]));
+    row.querySelector(".perm-dot").title = s[key] ? "Permitido" : "Não permitido";
+    row.querySelector("small").textContent = s[key] ? "Permitido" : key === "screen" ? "Não permitido: o KIRA não consegue ver a tela" : "Não permitido: o KIRA não consegue mexer o mouse nem digitar";
+  }
+  $("#perm-where").hidden = !s.outsideApplications;
+  return s;
+}
+document.addEventListener("click", async (e) => {
+  const open = e.target.closest("[data-perm-open]");
+  if (open) return window.kira.permissions.open(open.dataset.permOpen);
+  if (e.target.closest("#perm-reset")) {
+    await window.kira.permissions.reset();
+    toast("Permissões antigas apagadas. Ative o KIRA Agent em Gravação de Tela e em Acessibilidade, depois clique em Reiniciar o KIRA.");
+    renderMacPerms();
+  }
+  if (e.target.closest("#perm-relaunch")) {
+    if ([...state.runs.keys()].length && !confirm("O agente está trabalhando. Reiniciar agora interrompe a tarefa. Continuar?")) return;
+    window.kira.relaunch();
+  }
+});
+// Ao voltar dos Ajustes do sistema, atualiza o que está liberado.
+window.addEventListener("focus", () => {
+  if (els.settings.open) renderMacPerms();
+});
+
 function openSettings(tab = "perms") {
   els.settings.querySelectorAll("[data-tab]").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
   els.settings.querySelectorAll("[data-pane]").forEach((p) => (p.hidden = p.dataset.pane !== tab));
   renderLocalModels();
+  renderMacPerms();
   if (tab === "tasks") renderTasks();
   if (!els.settings.open) els.settings.showModal();
 }

@@ -477,3 +477,16 @@ button.tl-line:hover { color: var(--text); }
 .compact-summary { padding: 2px 14px 12px; border-top: 1px solid var(--border-2); }
 .ctx-meter.busy { pointer-events: none; }
 .ctx-meter.busy i { animation: spin 1s linear infinite; }
+
+/* Permissões do macOS */
+.mac-perms { margin-top: 14px; padding: 14px 16px; border-radius: 16px; border: 1px solid var(--border-2); }
+.mac-perms[hidden] { display: none; }
+.mac-perms .field-label { margin: 0 0 6px; }
+.perm-row { display: flex; align-items: center; gap: 12px; padding: 8px 0; }
+.perm-dot { flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--danger); box-shadow: 0 0 0 3px color-mix(in srgb, var(--danger) 18%, transparent); }
+.perm-row.ok .perm-dot { background: var(--ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 18%, transparent); }
+.perm-text { flex: 1; display: grid; gap: 2px; font-size: 13.5px; }
+.perm-text small { color: var(--danger); font-size: 12px; }
+.perm-row.ok .perm-text small { color: var(--ok); }
+.perm-warn { color: var(--warn); }
+.perm-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; margin-top: 12px; }
