@@ -6,7 +6,7 @@ import { completeLocal, detectLocalModels } from "./local.js";
 
 const $ = (s) => document.querySelector(s);
 const SERVER = "https://kira-cb0.pages.dev";
-const MAX_STEPS = 40;
+const MAX_STEPS = 120; // tarefas de tela gastam muitos passos (clique + print por vez)
 const TZ = Intl.DateTimeFormat().resolvedOptions().timeZone;
 
 const els = {
@@ -902,7 +902,7 @@ async function runAgent(conv, { scheduled = false, model } = {}) {
     }
     if (run.aborted) conv.messages.push({ role: "note", content: "Você interrompeu o agente." });
     else if (conv.messages[conv.messages.length - 1]?.role === "tool") {
-      conv.messages.push({ role: "note", content: `O agente atingiu o limite de ${MAX_STEPS} passos neste pedido. Mande "continue" para seguir.` });
+      conv.messages.push({ role: "note", content: `O agente fez ${MAX_STEPS} passos neste pedido e parou para você conferir. Mande "continue" para seguir.` });
     }
   } catch (err) {
     const data = err.data || {};

@@ -10,7 +10,7 @@ import { resolveEngine } from "../../_lib/providers.js";
 const MAX_TOTAL_CHARS = 1_500_000;
 const OS_NAMES = { win32: "Windows", darwin: "macOS", linux: "Linux" };
 // Teto dos passos do agente entre um pedido e a resposta final (cada pedido pode ter até 40 passos).
-const AGENT_STEP_LIMITS = { perHour: 600, perDay: 3000 };
+const AGENT_STEP_LIMITS = { perHour: 3000, perDay: 15000 }; // tarefas de tela gastam muitos passos
 
 // POST: um passo do agente. Recebe a conversa (com os resultados das ferramentas já executadas no
 // computador do usuário) e devolve a resposta do modelo: texto e/ou novas chamadas de ferramenta.
