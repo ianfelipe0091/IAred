@@ -7,6 +7,8 @@ import { completeLocal, detectLocalModels } from "./local.js";
 const $ = (s) => document.querySelector(s);
 const SERVER = "https://kira-cb0.pages.dev";
 const MAX_STEPS = 120; // tarefas de tela gastam muitos passos (clique + print por vez)
+const MAX_RUN_MS = 10 * 60_000; // teto de tempo por pedido: para sozinho se passar disso
+const TOOL_TIMEOUT_MS = 12 * 60_000; // uma ferramenta travada não pode congelar o pedido
 const TZ = Intl.DateTimeFormat().resolvedOptions().timeZone;
 
 const els = {
@@ -846,6 +848,10 @@ async function runAgent(conv, { scheduled = false, model } = {}) {
   };
   try {
     for (let step = 0; step < MAX_STEPS && !run.aborted; step++) {
+      if (Date.now() - run.startedAt > MAX_RUN_MS) {
+        conv.messages.push({ role: "note", content: `O pedido passou de ${Math.round(MAX_RUN_MS / 60000)} minutos e o KIRA parou para você conferir. Mande "continue" para seguir.` });
+        break;
+      }
       run.status = step ? "Analisando os resultados" : "Pensando";
       touch();
       const body = {
@@ -916,7 +922,11 @@ async function runAgent(conv, { scheduled = false, model } = {}) {
             state.calls[call.id] = { conv: conv.id };
             touch();
             repeats.set(sig, times + 1);
-            result = await window.kira.runTool(call.name, call.arguments);
+            // Backstop: se uma ferramenta travar (ex.: um comando que não retorna), não congela o pedido.
+            result = await Promise.race([
+              window.kira.runTool(call.name, call.arguments),
+              new Promise((r) => setTimeout(() => r({ ok: false, output: `A ferramenta ${call.name} não respondeu em ${Math.round(TOOL_TIMEOUT_MS / 60000)} minutos e foi interrompida. Tente outra abordagem.` }), TOOL_TIMEOUT_MS)),
+            ]);
           }
         }
         conv.messages.push({ role: "tool", tool_call_id: call.id, name: call.name, content: result.output, is_error: !result.ok, ...(result.image ? { image: result.image, thumb: result.thumb } : {}) });
