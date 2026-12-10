@@ -373,6 +373,20 @@ button.tl-line:hover { color: var(--text); }
 .opt-row.on .switch { background: var(--aurora); border-color: transparent; }
 .opt-row.on .switch i { transform: translateX(18px); background: #fff; }
 .opt-row.on .opt-ic { background: color-mix(in srgb, var(--a2) 16%, transparent); }
+.local-models { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--border); }
+.local-models .field-label { margin: 0 0 4px; font-size: 13px; font-weight: 600; }
+.local-add { display: flex; gap: 8px; margin: 10px 0; }
+.plain-input { flex: 1; min-width: 0; height: 36px; padding: 0 12px; border-radius: 10px; border: 1px solid var(--border-2); background: var(--bg); color: var(--text); outline: none; font-size: 13px; font-family: var(--mono); }
+.plain-input:focus { border-color: var(--a2); }
+.local-found { display: flex; flex-wrap: wrap; gap: 6px; }
+.local-found:empty { display: none; }
+.local-found .btn { font-family: var(--mono); font-size: 12px; }
+.local-item { display: flex; align-items: center; gap: 10px; margin-top: 8px; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--border-2); }
+.local-item .opt-ic { width: 30px; height: 30px; border-radius: 8px; }
+.local-item .opt-ic svg { width: 16px; height: 16px; }
+.local-name { flex: 1; display: grid; min-width: 0; }
+.local-name b { font-size: 13.5px; }
+.local-name small { font-size: 11.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mode-card { display: flex; align-items: center; gap: 14px; padding: 14px 16px; border-radius: 16px; border: 1px solid var(--border-2); text-align: left; transition: border-color .15s, background .15s; }
 .mode-card:hover { background: var(--surface-2); }
 .mode-card.active { border-color: transparent; background: linear-gradient(var(--surface), var(--surface)) padding-box, var(--aurora) border-box; border: 1.5px solid transparent; }

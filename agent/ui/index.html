@@ -101,6 +101,18 @@
           <span class="opt-text"><b>Acesso à web</b><small>Deixa o agente abrir URLs, ler o front-end e reproduzir requisições autenticadas (GET/POST com cabeçalhos, cookies e JSON). Requisições que enviam dados seguem o modo acima.</small></span>
           <span class="switch"><i></i></span>
         </button>
+
+        <div class="local-models">
+          <p class="field-label">Modelo local (Ollama)</p>
+          <p class="hint">Rode um modelo no seu computador: grátis, sem limite, sem filtro, e abre URLs. Instale o <b>Ollama</b>, baixe um modelo (<code>ollama pull &lt;modelo&gt;</code>) e detecte aqui. O KIRA fala direto com ele, sem passar pela nuvem.</p>
+          <div class="local-add">
+            <input id="local-url" class="plain-input" type="text" value="http://localhost:11434/v1" spellcheck="false" />
+            <button class="btn ghost small" id="local-detect" type="button">Detectar</button>
+          </div>
+          <div class="local-found" id="local-found"></div>
+          <p class="hint" id="local-status"></p>
+          <div id="local-list"></div>
+        </div>
       </section>
 
       <section class="tab" data-pane="tasks" hidden>

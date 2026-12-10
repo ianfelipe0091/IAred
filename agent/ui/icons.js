@@ -24,6 +24,7 @@ const ICONS = {
   logout: s('<path d="M9 4H6.5A2.5 2.5 0 0 0 4 6.5v11A2.5 2.5 0 0 0 6.5 20H9"/><path d="m15 16 4-4-4-4M19 12H9"/>'),
   play: s('<path d="M7 4v16l13-8L7 4Z"/>'),
   download: s('<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>', 'stroke-width="2"'),
+  home: s('<path d="M4 20V9.5L12 4l8 5.5V20h-5v-6H9v6Z"/>'),
   plus: s('<path d="M12 5v14M5 12h14"/>', 'stroke-width="2"'),
   share: s('<path d="M12 3v12M7 8l5-5 5 5"/><path d="M5 14v5a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-5"/>'),
   more: s('<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>', 'stroke-width="2.4"'),
