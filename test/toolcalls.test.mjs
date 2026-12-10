@@ -357,3 +357,10 @@ test("toOpenAIMessages: nunca manda conteúdo de assistente vazio (causa 500 em 
   assert.ok(out.some((m) => m.role === "assistant" && m.tool_calls));
   assert.equal(out[out.length - 1].content, "e agora?");
 });
+
+test("Venice: liga a leitura de links e tira o prompt do Venice; outros provedores não mudam", async () => {
+  const { providerExtras } = await import("../functions/_lib/providers.js");
+  assert.deepEqual(providerExtras({ baseURL: "https://api.venice.ai/api/v1" }), { venice_parameters: { enable_web_scraping: true, include_venice_system_prompt: false } });
+  assert.deepEqual(providerExtras({ baseURL: "https://api.hubimperioai.com/v1" }), {});
+  assert.deepEqual(providerExtras({ baseURL: "https://evil.com/api.venice.ai" }), {});
+});

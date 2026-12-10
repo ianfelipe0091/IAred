@@ -8,7 +8,7 @@
 //   { role: "tool", tool_call_id, name, content, is_error? }
 
 import Anthropic from "@anthropic-ai/sdk";
-import { ProviderError, providerError } from "./providers.js";
+import { ProviderError, providerError, providerExtras } from "./providers.js";
 import {
   extractTextToolCalls,
   hasToolMarkup,
@@ -115,6 +115,7 @@ export async function completeChatCompletions(config, { system, messages, tools,
     ...(tools.length
       ? { tools: tools.map((t) => ({ type: "function", function: { name: t.name, description: t.description, parameters: t.parameters } })) }
       : {}),
+    ...providerExtras(config),
   };
   const res = await fetch(`${config.baseURL}/chat/completions`, {
     method: "POST",

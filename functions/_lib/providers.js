@@ -121,6 +121,15 @@ export async function providerError(res) {
   return new ProviderError(res.status, String(message || text || res.statusText).slice(0, 300));
 }
 
+// Ajustes por provedor. Venice: liga a leitura dos links da mensagem (o próprio Venice baixa a
+// página e entrega ao modelo) e tira o prompt de sistema do Venice, para valer o do KIRA.
+export function providerExtras(config) {
+  if (/(^|\/\/)api\.venice\.ai\b/i.test(String(config.baseURL || ""))) {
+    return { venice_parameters: { enable_web_scraping: true, include_venice_system_prompt: false } };
+  }
+  return {};
+}
+
 export async function* streamChatCompletions(config, { system, messages, signal }) {
   const res = await fetch(`${config.baseURL}/chat/completions`, {
     method: "POST",
@@ -133,6 +142,7 @@ export async function* streamChatCompletions(config, { system, messages, signal 
       model: config.model,
       stream: true,
       messages: [{ role: "system", content: system }, ...alternate(messages)],
+      ...providerExtras(config),
     }),
     signal,
   });
