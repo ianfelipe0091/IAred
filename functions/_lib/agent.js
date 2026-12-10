@@ -10,6 +10,11 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { ProviderError, providerError, providerExtras } from "./providers.js";
 import {
+  cleanImage,
+  cleanImages,
+  hasImages,
+  pruneImages,
+  stripImages,
   extractTextToolCalls,
   hasToolMarkup,
   logToolDiagnostics,
@@ -49,7 +54,10 @@ export function sanitizeAgentMessages(input) {
   for (const m of input) {
     if (!m) continue;
     const content = typeof m.content === "string" ? m.content : "";
-    if (m.role === "user" && content.trim()) out.push({ role: "user", content });
+    if (m.role === "user") {
+      const images = cleanImages(m.images);
+      if (content.trim() || images.length) out.push({ role: "user", content, ...(images.length ? { images } : {}) });
+    }
     else if (m.role === "assistant") {
       const calls = Array.isArray(m.tool_calls)
         ? m.tool_calls
@@ -59,7 +67,8 @@ export function sanitizeAgentMessages(input) {
       if (!content.trim() && !calls.length) continue;
       out.push({ role: "assistant", content, tool_calls: calls, raw: Array.isArray(m.raw) ? m.raw : undefined });
     } else if (m.role === "tool" && typeof m.tool_call_id === "string") {
-      out.push({ role: "tool", tool_call_id: m.tool_call_id, name: String(m.name || ""), content, is_error: m.is_error === true });
+      const image = cleanImage(m.image);
+      out.push({ role: "tool", tool_call_id: m.tool_call_id, name: String(m.name || ""), content, is_error: m.is_error === true, ...(image ? { image } : {}) });
     }
   }
   return out;
@@ -107,22 +116,34 @@ export function interpretCompletion(parsed, tools) {
 }
 
 export async function completeChatCompletions(config, { system, messages, tools, signal }) {
-  const body = {
+  // Só os prints/fotos mais recentes vão para o modelo.
+  messages = pruneImages(messages);
+  const bodyFor = (msgs) => ({
     model: config.model,
     stream: false,
     // Pares sequenciais (uma chamada por vez): alguns provedores descartam resultados seguidos.
-    messages: [{ role: "system", content: system }, ...toOpenAIMessages(messages)],
+    messages: [{ role: "system", content: system }, ...toOpenAIMessages(msgs)],
     ...(tools.length
       ? { tools: tools.map((t) => ({ type: "function", function: { name: t.name, description: t.description, parameters: t.parameters } })) }
       : {}),
     ...providerExtras(config),
-  };
-  const res = await fetch(`${config.baseURL}/chat/completions`, {
-    method: "POST",
-    headers: { "content-type": "application/json", authorization: `Bearer ${config.apiKey}` },
-    body: JSON.stringify(body),
-    signal,
   });
+  const send = (msgs) =>
+    fetch(`${config.baseURL}/chat/completions`, {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${config.apiKey}` },
+      body: JSON.stringify(bodyFor(msgs)),
+      signal,
+    });
+  let res = await send(messages);
+  let imagesDropped = false;
+  // Modelo/provedor que não aceita imagem: refaz uma vez sem as imagens, com um aviso no texto.
+  if (!res.ok && res.status === 400 && hasImages(messages)) {
+    const err = await providerError(res);
+    if (!/imag|vision|multimodal|image_url|content.*(type|part)|só aceita texto|only.*text/i.test(err.message)) throw err;
+    imagesDropped = true;
+    res = await send(stripImages(messages));
+  }
   if (!res.ok) throw await providerError(res);
   let parsed;
   try {
@@ -133,6 +154,7 @@ export async function completeChatCompletions(config, { system, messages, tools,
   }
   if (!parsed) throw new ProviderError(res.status, "O provedor devolveu uma resposta vazia.");
   const result = interpretCompletion(parsed, tools);
+  if (imagesDropped) result.diagnostics.imagesDropped = true;
   logToolDiagnostics({ model: config.model, ...result.diagnostics, calls: result.tool_calls.map((c) => c.name) });
   if (!result.content && !result.tool_calls.length && parsed.finish === "length") {
     result.content = "A resposta atingiu o limite de tamanho do modelo.";
@@ -149,8 +171,14 @@ export async function completeAnthropic(config, { system, messages, tools, signa
   const client = new Anthropic({ apiKey: config.apiKey, baseURL: config.baseURL || undefined });
   const options = config.options || {};
   const apiMessages = [];
-  for (const m of messages) {
-    if (m.role === "user") apiMessages.push({ role: "user", content: m.content });
+  const imageBlock = (url) => {
+    const [, type, data] = /^data:(image\/[a-z]+);base64,(.*)$/.exec(url) || [];
+    return { type: "image", source: { type: "base64", media_type: type === "image/jpg" ? "image/jpeg" : type, data } };
+  };
+  for (const m of pruneImages(messages)) {
+    if (m.role === "user") {
+      apiMessages.push({ role: "user", content: m.images?.length ? [...(m.content ? [{ type: "text", text: m.content }] : []), ...m.images.map(imageBlock)] : m.content });
+    }
     else if (m.role === "assistant") {
       // Devolve os blocos originais (inclusive raciocínio) sem alterar, como a API exige no uso de ferramentas.
       const content = m.raw?.length
@@ -162,7 +190,12 @@ export async function completeAnthropic(config, { system, messages, tools, signa
       apiMessages.push({ role: "assistant", content });
     } else if (m.role === "tool") {
       // Todos os resultados de uma rodada vão juntos numa única mensagem do usuário.
-      const block = { type: "tool_result", tool_use_id: m.tool_call_id, content: m.content, ...(m.is_error ? { is_error: true } : {}) };
+      const block = {
+        type: "tool_result",
+        tool_use_id: m.tool_call_id,
+        content: m.image ? [{ type: "text", text: m.content || "(print)" }, imageBlock(m.image)] : m.content,
+        ...(m.is_error ? { is_error: true } : {}),
+      };
       const last = apiMessages[apiMessages.length - 1];
       if (last?.role === "user" && Array.isArray(last.content) && last.content[0]?.type === "tool_result") last.content.push(block);
       else apiMessages.push({ role: "user", content: [block] });

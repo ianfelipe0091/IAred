@@ -212,7 +212,7 @@ const stableStringify = (v) =>
 export const callSignature = (name, args) => `${name}:${stableStringify(args || {})}`;
 
 let idCounter = 0;
-const newId = (prefix) => `${prefix}_${Date.now().toString(36)}${(idCounter++).toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+const newId = (prefix) => `${prefix}${Date.now().toString(36)}${(idCounter++).toString(36)}${Math.random().toString(36).slice(2, 8)}`.replace(/[^a-z0-9]/gi, "");
 
 /**
  * Junta as chamadas nativas e as recuperadas do texto num só formato, validadas contra `tools`.
@@ -322,6 +322,42 @@ export async function readChatCompletion(res) {
   return { content, reasoning, toolCalls: [...acc.values()].map((a) => ({ ...a, arguments: a.arguments || "{}" })), finish, usage, streamed: true };
 }
 
+// ---------------- Imagens (fotos do usuário e prints da tela) ----------------
+
+const IMG_RE = /^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/;
+const MAX_IMG_CHARS = 4_000_000;
+export const cleanImage = (v) => (typeof v === "string" && v.length <= MAX_IMG_CHARS && IMG_RE.test(v) ? v : null);
+export const cleanImages = (list, max = 4) => (Array.isArray(list) ? list.map(cleanImage).filter(Boolean).slice(0, max) : []);
+const imagesOf = (m) => (m.role === "tool" ? (m.image ? [m.image] : []) : m.images || []);
+export const hasImages = (messages) => messages.some((m) => imagesOf(m).length);
+
+// Só as imagens mais recentes vão para o modelo (as antigas viram uma nota): poupa tamanho e custo.
+export function pruneImages(messages, keep = 2) {
+  let seen = 0;
+  const out = [...messages];
+  for (let i = out.length - 1; i >= 0; i--) {
+    const m = out[i];
+    if (!imagesOf(m).length) continue;
+    seen++;
+    if (seen <= keep) continue;
+    out[i] = m.role === "tool" ? { ...m, image: undefined, content: `${m.content}\n[print antigo omitido]` } : { ...m, images: undefined, content: `${m.content}\n[imagem anexada antes, omitida]`.trim() };
+  }
+  return out;
+}
+
+// Para modelos que não aceitam imagem: tira todas e avisa no texto.
+export function stripImages(messages) {
+  return messages.map((m) =>
+    !imagesOf(m).length
+      ? m
+      : m.role === "tool"
+        ? { ...m, image: undefined, content: `${m.content}\n[o print não foi enviado: este modelo não aceita imagens]` }
+        : { ...m, images: undefined, content: `${m.content}\n[imagem não enviada: este modelo não aceita imagens]`.trim() },
+  );
+}
+
+const userParts = (text, images) => [...(text ? [{ type: "text", text }] : []), ...images.map((url) => ({ type: "image_url", image_url: { url } }))];
+
 // ---------------- Histórico em pares sequenciais ----------------
 
 /**
@@ -340,7 +376,7 @@ export function toOpenAIMessages(messages) {
   });
   const used = new Set(); // índices das mensagens `tool` já pareadas
   messages.forEach((m, idx) => {
-    if (m.role === "user") out.push({ role: "user", content: m.content });
+    if (m.role === "user") out.push({ role: "user", content: m.images?.length ? userParts(m.content, m.images) : m.content });
     else if (m.role === "assistant") {
       const calls = m.tool_calls || [];
       if (!calls.length) {
@@ -359,6 +395,8 @@ export function toOpenAIMessages(messages) {
         if (r) used.add(r.i);
         // Sem resultado guardado (app fechado no meio): a API exige uma resposta para cada chamada.
         out.push({ role: "tool", tool_call_id: c.id, content: r ? r.m.content : "Sem resultado (interrompido)." });
+        // Print devolvido pela ferramenta: a mensagem "tool" só aceita texto, então a imagem vai logo depois.
+        if (r?.m.image) out.push({ role: "user", content: userParts("Print da tela devolvido pela ferramenta acima:", [r.m.image]) });
       });
     } else if (m.role === "tool" && !used.has(idx)) {
       // Resultado solto (sem a chamada correspondente): vai como contexto para não quebrar a sequência.

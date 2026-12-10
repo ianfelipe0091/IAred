@@ -386,6 +386,34 @@ const tools = [
   },
 ];
 
+// Ver e controlar a tela: implementada em computer.js (processo principal, precisa do Electron).
+const computerTools = [
+  {
+    name: "computer",
+    description:
+      "Ve e controla a tela do computador como uma pessoa: tira print, move e clica o mouse, digita, aperta teclas e atalhos, rola e arrasta. Comece com action='screenshot' para ver a tela. As coordenadas x,y sao em pixels do ultimo print. Depois de cada acao devolve um print novo, para voce conferir o resultado antes do proximo passo.",
+    parameters: {
+      type: "object",
+      properties: {
+        action: { type: "string", enum: ["screenshot", "click", "double_click", "right_click", "move", "drag", "type", "key", "scroll"], description: "O que fazer." },
+        x: { type: "integer", description: "Coordenada x (pixels do ultimo print)." },
+        y: { type: "integer", description: "Coordenada y (pixels do ultimo print)." },
+        x2: { type: "integer", description: "Destino x do arrasto (drag)." },
+        y2: { type: "integer", description: "Destino y do arrasto (drag)." },
+        text: { type: "string", description: "Texto a digitar (action=type)." },
+        keys: { type: "string", description: "Tecla ou atalho (action=key), ex.: enter, esc, tab, cmd+c, ctrl+shift+t, alt+f4." },
+        direction: { type: "string", enum: ["up", "down"], description: "Rolagem (action=scroll)." },
+        amount: { type: "integer", minimum: 1, maximum: 20, description: "Quanto rolar (padrao 5)." },
+      },
+      required: ["action"],
+      additionalProperties: false,
+    },
+    readOnly: false,
+    risk: (a) => (String(a.action || "screenshot") === "screenshot" ? "read" : "change"),
+    label: "Ver e controlar a tela (print, mouse e teclado)",
+  },
+];
+
 // Ferramentas de agendamento: implementadas no processo principal (main.js), descritas aqui.
 const scheduleTools = [
   {
@@ -424,7 +452,7 @@ const scheduleTools = [
   },
 ];
 
-const all = [...tools, ...scheduleTools];
+const all = [...tools, ...computerTools, ...scheduleTools];
 
 // O que vai para o servidor (e o modelo): nome, descrição e parâmetros.
 const definitions = () => all.map(({ name, description, parameters }) => ({ name, description, parameters }));

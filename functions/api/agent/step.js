@@ -1,5 +1,6 @@
 import { authenticate } from "../../_lib/auth.js";
 import { AGENT_INTRO, sanitizeAgentMessages, sanitizeTools } from "../../_lib/agent.js";
+import { pruneImages } from "../../_lib/toolcalls.js";
 import { loadLimits, loadPromptConfig } from "../../_lib/config.js";
 import { checkLimits, dbFor, dbStatus, loadProfile, recordUsage, serverKey } from "../../_lib/db.js";
 import { json } from "../../_lib/http.js";
@@ -27,7 +28,7 @@ export async function onRequestPost({ request, env }) {
   if (!engine) return json({ error: "Nenhum modelo de IA disponível. Configure um modelo no painel." }, 503);
   if (!engine.complete) return json({ error: "Este modelo não funciona no modo agente. Escolha outro modelo." }, 400);
 
-  const messages = sanitizeAgentMessages(body.messages);
+  const messages = pruneImages(sanitizeAgentMessages(body.messages));
   const tools = sanitizeTools(body.tools);
   if (!messages.length || messages[0].role !== "user") return json({ error: "Conversa inválida." }, 400);
   if (JSON.stringify(messages).length > MAX_TOTAL_CHARS) {

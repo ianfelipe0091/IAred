@@ -64,6 +64,8 @@
 
       <div class="dock">
         <form class="composer" id="composer">
+          <input type="file" id="file-input" accept="image/*" multiple hidden />
+          <div class="attachments" id="attachments" hidden></div>
           <textarea id="input" rows="1" placeholder="Peça qualquer coisa à KIRA…"></textarea>
           <div class="composer-bar">
             <button type="button" class="cbtn" id="plus" title="Atalhos" data-icon="plus"></button>
@@ -99,6 +101,12 @@
         <button class="opt-row" id="web-toggle" type="button" role="switch">
           <span class="opt-ic" data-icon="fetch_url"></span>
           <span class="opt-text"><b>Acesso à web</b><small>Deixa o agente abrir URLs, ler o front-end e reproduzir requisições autenticadas (GET/POST com cabeçalhos, cookies e JSON). Requisições que enviam dados seguem o modo acima.</small></span>
+          <span class="switch"><i></i></span>
+        </button>
+
+        <button class="opt-row" id="screen-toggle" type="button" role="switch">
+          <span class="opt-ic" data-icon="computer"></span>
+          <span class="opt-text"><b>Ver e controlar a tela</b><small>Deixa o agente tirar print, mover o mouse, clicar e digitar, como você. Ações de clique e digitação seguem o modo acima. No macOS, libere o KIRA em Ajustes → Privacidade → Gravação de Tela e Acessibilidade.</small></span>
           <span class="switch"><i></i></span>
         </button>
 

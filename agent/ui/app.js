@@ -65,6 +65,8 @@ const state = {
   currentId: null,
   mode: store.get("mode", "full"),
   web: store.get("web", true), // acesso à web (abrir URLs e fazer requisições)
+  screen: store.get("screen", true), // ver e controlar a tela (ferramenta computer)
+  pending: [], // imagens anexadas à próxima mensagem
   localModels: store.get("localModels", []), // modelos rodando no computador (Ollama), chamados direto
   runs: new Map(), // conversa → { aborted, status }: várias conversas podem rodar ao mesmo tempo
   calls: {}, // id da chamada → { status, pending, risk, open }
@@ -256,10 +258,12 @@ els.model.addEventListener("change", () => {
 });
 
 const WEB_TOOLS = new Set(["fetch_url", "http_request"]);
-const activeTools = () => (state.web ? state.info.tools : state.info.tools.filter((t) => !WEB_TOOLS.has(t.name)));
+const activeTools = () =>
+  state.info.tools.filter((t) => (state.web || !WEB_TOOLS.has(t.name)) && (state.screen || t.name !== "computer"));
 
 function renderMode() {
   $("#web-toggle")?.classList.toggle("on", state.web);
+  $("#screen-toggle")?.classList.toggle("on", state.screen);
   els.modes.innerHTML = Object.entries(MODES)
     .map(
       ([key, v]) => `<button class="mode-card ${key === state.mode ? "active" : ""}" data-mode="${key}">
@@ -280,11 +284,18 @@ els.modes.addEventListener("click", (e) => {
   if (b) setMode(b.dataset.mode);
 });
 document.addEventListener("click", (e) => {
-  if (!e.target.closest("#web-toggle")) return;
-  state.web = !state.web;
-  store.set("web", state.web);
-  $("#web-toggle").classList.toggle("on", state.web);
-  toast(state.web ? "Acesso à web ligado." : "Acesso à web desligado.");
+  if (e.target.closest("#web-toggle")) {
+    state.web = !state.web;
+    store.set("web", state.web);
+    $("#web-toggle").classList.toggle("on", state.web);
+    toast(state.web ? "Acesso à web ligado." : "Acesso à web desligado.");
+  }
+  if (e.target.closest("#screen-toggle")) {
+    state.screen = !state.screen;
+    store.set("screen", state.screen);
+    $("#screen-toggle").classList.toggle("on", state.screen);
+    toast(state.screen ? "Controle da tela ligado." : "Controle da tela desligado.");
+  }
 });
 
 // Menu flutuante (acima do botão que o abriu), usado pelo nível de acesso e pelos atalhos.
@@ -561,7 +572,8 @@ function renderThread(forceScroll = false) {
     if (m.role === "user") {
       flush();
       signed = false;
-      html.push(`<div class="msg user"><div class="bubble">${escapeHtml(m.content)}</div></div>`);
+      const imgs = (m.thumbs || m.images || []).map((src) => `<img class="msg-img" src="${src}" alt="imagem anexada" />`).join("");
+      html.push(`<div class="msg user"><div class="bubble">${imgs ? `<div class="bubble-imgs">${imgs}</div>` : ""}${m.content ? escapeHtml(m.content) : ""}</div></div>`);
     } else if (m.role === "assistant") {
       const hasCalls = m.tool_calls?.length;
       const text = stripToolMarkup(m.content);
@@ -645,8 +657,9 @@ function step(call, result) {
         <div class="approve-btns"><button class="btn ${ui.risk === "catastrophic" ? "danger" : "primary"} small" data-approve="${call.id}">Permitir</button>
         <button class="btn ghost small" data-deny="${call.id}">Negar</button></div></div>`
     : "";
+  const shot = result && (result.thumb || result.image) ? `<img class="shot" src="${result.thumb || result.image}" alt="print da tela" />` : "";
   const output = result
-    ? `<details class="out" ${ui.open ? "open" : ""} data-out="${call.id}"><summary>${status === "denied" ? "Negada" : status === "error" ? "Ver erro" : "Ver resultado"}</summary>
+    ? `${shot}<details class="out" ${ui.open ? "open" : ""} data-out="${call.id}"><summary>${status === "denied" ? "Negada" : status === "error" ? "Ver erro" : "Ver resultado"}</summary>
         <div class="out-wrap"><button class="mini copy-out" data-copy-out="${call.id}" title="Copiar">${icon("copy")}</button><pre>${escapeHtml(result.content)}</pre></div></details>`
     : "";
   return `<div class="tl-row step ${status}">
@@ -808,7 +821,7 @@ async function runAgent(conv, { scheduled = false, model } = {}) {
       touch();
       const body = {
         model: model || modelOf(conv),
-        messages: conv.messages.filter((m) => m.role !== "note").map(({ thinking, feedback, ...m }) => m),
+        messages: conv.messages.filter((m) => m.role !== "note").map(({ thinking, feedback, thumb, thumbs, ...m }) => m),
         tools: activeTools(),
         system: { platform: state.info.platform, release: state.info.release, arch: state.info.arch, shell: state.info.shell },
         timezone: TZ,
@@ -840,7 +853,7 @@ async function runAgent(conv, { scheduled = false, model } = {}) {
       if (d && (d.recovered || d.invalid?.length || d.incomplete?.length || d.dropped?.length || d.markupInText)) console.info("[KIRA toolcalls]", d);
       // Ids repetidos entre passos (alguns provedores reiniciam em "call_0") ganham um id novo.
       const known = new Set(conv.messages.flatMap((m) => (m.tool_calls || []).map((c) => c.id)));
-      const calls = (res.tool_calls || []).map((c) => (known.has(c.id) && !res.raw ? { ...c, id: `${c.id}_${uid()}` } : c));
+      const calls = (res.tool_calls || []).map((c) => (known.has(c.id) && !res.raw ? { ...c, id: `${c.id}${Math.random().toString(36).slice(2, 8)}`.replace(/[^a-z0-9]/gi, "") } : c));
       const thinking = stripToolMarkup(res.thinking).slice(0, 20000);
       conv.messages.push({ role: "assistant", content: stripToolMarkup(res.content), tool_calls: calls, raw: res.raw, ...(thinking ? { thinking } : {}) });
       if (!calls.length) break;
@@ -877,7 +890,8 @@ async function runAgent(conv, { scheduled = false, model } = {}) {
             result = await window.kira.runTool(call.name, call.arguments);
           }
         }
-        conv.messages.push({ role: "tool", tool_call_id: call.id, name: call.name, content: result.output, is_error: !result.ok });
+        conv.messages.push({ role: "tool", tool_call_id: call.id, name: call.name, content: result.output, is_error: !result.ok, ...(result.image ? { image: result.image, thumb: result.thumb } : {}) });
+        trimConvImages(conv);
       }
       // Proteção contra laço: o modelo insiste em chamadas inválidas ou repetidas sem avançar.
       idle = fresh ? 0 : idle + 1;
@@ -912,7 +926,10 @@ async function sendMessage(text) {
     state.currentId = conv.id;
     els.convTitle.textContent = conv.title;
   }
-  conv.messages.push({ role: "user", content: text });
+  const pend = state.pending.splice(0);
+  conv.messages.push({ role: "user", content: text, ...(pend.length ? { images: pend.map((p) => p.image), thumbs: pend.map((p) => p.thumb) } : {}) });
+  renderPending();
+  trimConvImages(conv);
   renderThread(true);
   await runAgent(conv);
 }
@@ -921,7 +938,7 @@ els.composer.addEventListener("submit", (e) => {
   e.preventDefault();
   if (state.currentId && runOf(state.currentId)) return stopRun(state.currentId);
   const text = els.input.value.trim();
-  if (!text) return;
+  if (!text && !state.pending.length) return;
   els.input.value = "";
   autosize();
   sendMessage(text);
@@ -971,7 +988,8 @@ els.starters.addEventListener("click", (e) => {
 });
 // "+": atalhos que preenchem o campo (para completar antes de enviar).
 els.plus.addEventListener("click", () =>
-  openMenu(els.plus, [{ sep: "Atalhos" }, ...STARTERS.map((s, i) => ({ value: String(i), icon: s.icon, label: s.title, desc: s.text }))], (v) => {
+  openMenu(els.plus, [{ value: "__img", icon: "image", label: "Anexar imagem", desc: "Mande uma foto ou print para o modelo analisar." }, { sep: "Atalhos" }, ...STARTERS.map((s, i) => ({ value: String(i), icon: s.icon, label: s.title, desc: s.text }))], (v) => {
+    if (v === "__img") return $("#file-input").click();
     els.input.value = STARTERS[Number(v)].text;
     autosize();
     els.input.focus();
@@ -1122,6 +1140,92 @@ document.addEventListener("click", (e) => {
   if (del) {
     state.localModels = state.localModels.filter((m) => m.id !== del.dataset.localDel);
     saveLocal();
+  }
+});
+
+// ---------------- Imagens (fotos anexadas e prints) ----------------
+
+function resizeImage(dataURL, maxSide, quality = 0.8) {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
+      const c = document.createElement("canvas");
+      c.width = Math.max(1, Math.round(img.width * scale));
+      c.height = Math.max(1, Math.round(img.height * scale));
+      c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+      resolve(c.toDataURL("image/jpeg", quality));
+    };
+    img.onerror = () => resolve(null);
+    img.src = dataURL;
+  });
+}
+
+const readFileAsDataURL = (file) =>
+  new Promise((resolve) => {
+    const r = new FileReader();
+    r.onload = () => resolve(r.result);
+    r.onerror = () => resolve(null);
+    r.readAsDataURL(file);
+  });
+
+async function addAttachments(files) {
+  for (const file of files) {
+    if (!file.type.startsWith("image/") || state.pending.length >= 4) continue;
+    const raw = await readFileAsDataURL(file);
+    if (!raw) continue;
+    const image = await resizeImage(raw, 1280);
+    const thumb = await resizeImage(raw, 240, 0.7);
+    if (image) state.pending.push({ image, thumb: thumb || image });
+  }
+  renderPending();
+}
+
+function renderPending() {
+  const box = $("#attachments");
+  box.innerHTML = state.pending.map((a, i) => `<span class="attach"><img src="${a.thumb}" alt="" /><button data-rm-attach="${i}" title="Remover">${icon("x")}</button></span>`).join("");
+  box.hidden = !state.pending.length;
+}
+
+// Mantém a imagem cheia só nas 2 mensagens com imagem mais recentes; nas antigas fica só a miniatura.
+function trimConvImages(conv) {
+  let seen = 0;
+  for (let i = conv.messages.length - 1; i >= 0; i--) {
+    const m = conv.messages[i];
+    const has = m.image || m.images?.length;
+    if (!has) continue;
+    seen++;
+    if (seen <= 2) continue;
+    if (m.image) m.image = undefined;
+    if (m.images) m.images = undefined;
+  }
+}
+
+$("#file-input").addEventListener("change", (e) => {
+  addAttachments([...e.target.files]);
+  e.target.value = "";
+});
+els.input.addEventListener("paste", (e) => {
+  const imgs = [...(e.clipboardData?.files || [])].filter((f) => f.type.startsWith("image/"));
+  if (imgs.length) {
+    e.preventDefault();
+    addAttachments(imgs);
+  }
+});
+document.addEventListener("click", (e) => {
+  const zoom = e.target.closest(".shot, .msg-img");
+  if (zoom) {
+    const o = document.createElement("div");
+    o.className = "lightbox";
+    o.innerHTML = `<img src="${zoom.src}" alt="" />`;
+    o.addEventListener("click", () => o.remove());
+    document.body.appendChild(o);
+    return;
+  }
+  const rm = e.target.closest("[data-rm-attach]");
+  if (rm) {
+    state.pending.splice(Number(rm.dataset.rmAttach), 1);
+    renderPending();
   }
 });
 

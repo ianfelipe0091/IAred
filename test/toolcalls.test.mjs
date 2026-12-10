@@ -203,7 +203,7 @@ test("readChatCompletion: SSE com DSML picado no content", async () => {
   assert.equal(i.content, "Lendo.");
   assert.equal(i.tool_calls.length, 1);
   assert.deepEqual(i.tool_calls[0].arguments, { path: "/tmp/nota.txt" });
-  assert.match(i.tool_calls[0].id, /^kira_/);
+  assert.match(i.tool_calls[0].id, /^kira[a-z0-9]+$/i);
   assert.equal(i.diagnostics.recovered, 1);
   assert.deepEqual(i.diagnostics.formats, ["dsml"]);
 });
@@ -363,4 +363,62 @@ test("Venice: liga a leitura de links e tira o prompt do Venice; outros provedor
   assert.deepEqual(providerExtras({ baseURL: "https://api.venice.ai/api/v1" }), { venice_parameters: { enable_web_scraping: true, include_venice_system_prompt: false } });
   assert.deepEqual(providerExtras({ baseURL: "https://api.hubimperioai.com/v1" }), {});
   assert.deepEqual(providerExtras({ baseURL: "https://evil.com/api.venice.ai" }), {});
+});
+
+// ---------- Imagens (fotos e prints) ----------
+const PNG = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+
+test("imagens: usuário vira multipart; print de ferramenta vai numa mensagem logo depois", async () => {
+  const { toOpenAIMessages: to } = await import("../functions/_lib/toolcalls.js");
+  const out = to([
+    { role: "user", content: "o que tem nesta foto?", images: [PNG] },
+    { role: "assistant", content: "", tool_calls: [{ id: "s1", name: "computer", arguments: { action: "screenshot" } }] },
+    { role: "tool", tool_call_id: "s1", name: "computer", content: "Print 1280x800", image: PNG },
+    { role: "assistant", content: "Vejo a tela." },
+  ]);
+  assert.deepEqual(out[0].content.map((p) => p.type), ["text", "image_url"]);
+  assert.deepEqual(out.map((m) => m.role), ["user", "assistant", "tool", "user", "assistant"]);
+  assert.equal(out[3].content[1].image_url.url, PNG);
+});
+
+test("imagens: só as 2 mais recentes vão; o resto vira nota; stripImages tira todas", async () => {
+  const { pruneImages, stripImages, hasImages } = await import("../functions/_lib/toolcalls.js");
+  const msgs = [1, 2, 3].map((i) => ({ role: "tool", tool_call_id: `t${i}`, content: `print ${i}`, image: PNG }));
+  const p = pruneImages(msgs);
+  assert.equal(p[0].image, undefined);
+  assert.match(p[0].content, /omitido/);
+  assert.ok(p[1].image && p[2].image);
+  assert.equal(hasImages(stripImages(msgs)), false);
+});
+
+test("imagens: sanitizeAgentMessages mantém imagem válida e descarta lixo", async () => {
+  const { sanitizeAgentMessages } = await import("../functions/_lib/agent.js");
+  const out = sanitizeAgentMessages([
+    { role: "user", content: "", images: [PNG, "data:text/html;base64,PGI+", "javascript:alert(1)"] },
+    { role: "tool", tool_call_id: "x", content: "ok", image: "http://evil/x.png" },
+  ]);
+  assert.deepEqual(out[0].images, [PNG]);
+  assert.equal(out[1].image, undefined);
+});
+
+test("imagens: modelo que não aceita imagem → refaz uma vez sem imagem", async () => {
+  const sent = [];
+  const realFetch = globalThis.fetch;
+  const realLog = console.log;
+  console.log = () => {};
+  globalThis.fetch = async (url, init) => {
+    const body = JSON.parse(init.body);
+    sent.push(JSON.stringify(body));
+    if (sent.length === 1) return new Response(JSON.stringify({ error: { message: "Esta API ainda só aceita texto em messages" } }), { status: 400 });
+    return new Response(JSON.stringify({ choices: [{ message: { content: "ok sem imagem" } }] }), { status: 200, headers: { "content-type": "application/json" } });
+  };
+  try {
+    const r = await completeChatCompletions({ baseURL: "https://x.invalid/v1", apiKey: "k", model: "m" }, { system: "s", messages: [{ role: "user", content: "veja", images: [PNG] }], tools: [] });
+    assert.equal(r.content, "ok sem imagem");
+    assert.equal(r.diagnostics.imagesDropped, true);
+    assert.ok(sent[0].includes("image_url") && !sent[1].includes("image_url"));
+  } finally {
+    globalThis.fetch = realFetch;
+    console.log = realLog;
+  }
 });

@@ -1,6 +1,6 @@
 // Modelo local (Ollama e afins): o app fala direto com o servidor local, sem passar pela nuvem.
 // Faz o mesmo que o /api/agent/step do servidor, mas aqui no computador do usuário.
-import { toOpenAIMessages, extractTextToolCalls, normalizeToolCalls } from "./toolcalls.js";
+import { toOpenAIMessages, extractTextToolCalls, normalizeToolCalls, pruneImages, stripImages, hasImages } from "./toolcalls.js";
 
 // Detecta os modelos que o servidor local tem (endpoint estilo OpenAI: GET /models).
 export async function detectLocalModels(url, request) {
@@ -22,15 +22,19 @@ export async function detectLocalModels(url, request) {
 // { content, thinking, tool_calls, diagnostics }.
 export async function completeLocal(engine, { system, messages, tools }, request) {
   const base = String(engine.url || "").replace(/\/+$/, "");
-  const body = {
+  messages = pruneImages(messages);
+  const bodyFor = (msgs) => ({
     model: engine.model,
     stream: false,
-    messages: [{ role: "system", content: system }, ...toOpenAIMessages(messages)],
+    messages: [{ role: "system", content: system }, ...toOpenAIMessages(msgs)],
     ...(tools.length ? { tools: tools.map((t) => ({ type: "function", function: { name: t.name, description: t.description, parameters: t.parameters } })) } : {}),
-  };
+  });
+  const send = (msgs) => request({ url: `${base}/chat/completions`, method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(bodyFor(msgs)) });
   let res;
   try {
-    res = await request({ url: `${base}/chat/completions`, method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    res = await send(messages);
+    // Modelo local sem visão: refaz uma vez sem as imagens.
+    if (res.status === 400 && hasImages(messages)) res = await send(stripImages(messages));
   } catch {
     const err = new Error("Não consegui falar com o modelo local. O Ollama está aberto? (ícone na barra do topo)");
     err.data = { retryable: true };

@@ -281,6 +281,15 @@ button.tl-line:hover { color: var(--text); }
 .main.blank .composer textarea { min-height: 52px; }
 .composer textarea.scrolling { overflow-y: auto; }
 .composer textarea::placeholder { color: var(--muted); }
+.attachments { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
+.attachments:empty { display: none; }
+.attach { position: relative; width: 56px; height: 56px; border-radius: 10px; overflow: hidden; border: 1px solid var(--border-2); }
+.attach img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.attach button { position: absolute; top: 2px; right: 2px; width: 18px; height: 18px; display: grid; place-items: center; border-radius: 50%; background: rgba(0,0,0,.6); color: #fff; }
+.attach button svg { width: 12px; height: 12px; }
+.bubble-imgs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
+.msg-img { max-width: 220px; max-height: 220px; border-radius: 12px; display: block; }
+.shot { display: block; max-width: 420px; width: 100%; margin: 6px 0 2px; border-radius: 10px; border: 1px solid var(--border-2); cursor: zoom-in; }
 .composer-bar { display: flex; align-items: center; gap: 6px; margin-left: -4px; }
 .bar-space { flex: 1; }
 .cbtn { display: grid; place-items: center; flex: none; width: 32px; height: 32px; border-radius: 50%; border: 1px solid var(--border-2); color: var(--text-2); transition: background .12s, color .12s; }
@@ -437,3 +446,5 @@ button.tl-line:hover { color: var(--text); }
   .select-pill select { max-width: 120px; }
   #model-btn span:not(.model-ic):not(.pill-chev) { max-width: 110px; }
 }
+.lightbox { position: fixed; inset: 0; z-index: 200; display: grid; place-items: center; padding: 24px; background: rgba(0,0,0,.8); animation: rise .15s var(--ease) both; cursor: zoom-out; }
+.lightbox img { max-width: 100%; max-height: 100%; border-radius: 12px; box-shadow: var(--shadow); }

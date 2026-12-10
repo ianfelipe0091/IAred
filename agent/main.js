@@ -10,6 +10,7 @@ const crypto = require("node:crypto");
 const tools = require("./tools.js");
 const { nextRun } = require("./schedule.js");
 const updater = require("./updater.js");
+const { runComputer } = require("./computer.js");
 
 let win = null;
 let tray = null;
@@ -126,6 +127,7 @@ ipcMain.handle("agent:riskLevel", (_e, name, args) => tools.riskLevel(name, args
 
 ipcMain.handle("agent:runTool", async (_e, name, args) => {
   try {
+    if (name === "computer") return await runComputer(args);
     if (name === "schedule_task") return { ok: true, output: addSchedule(args) };
     if (name === "list_scheduled_tasks") return { ok: true, output: describeSchedules() };
     if (name === "delete_scheduled_task") return { ok: true, output: deleteSchedule(args?.id) };

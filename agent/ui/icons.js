@@ -25,6 +25,8 @@ const ICONS = {
   play: s('<path d="M7 4v16l13-8L7 4Z"/>'),
   download: s('<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>', 'stroke-width="2"'),
   home: s('<path d="M4 20V9.5L12 4l8 5.5V20h-5v-6H9v6Z"/>'),
+  image: s('<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="m4 18 5-5 4 4 3-3 4 4"/>'),
+  computer: s('<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>'),
   plus: s('<path d="M12 5v14M5 12h14"/>', 'stroke-width="2"'),
   share: s('<path d="M12 3v12M7 8l5-5 5 5"/><path d="M5 14v5a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-5"/>'),
   more: s('<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>', 'stroke-width="2.4"'),
