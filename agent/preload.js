@@ -6,6 +6,7 @@ const { contextBridge, ipcRenderer } = require("electron");
 contextBridge.exposeInMainWorld("kira", {
   info: () => ipcRenderer.invoke("agent:info"),
   request: (req) => ipcRenderer.invoke("net:request", req),
+  abortRequest: (id) => ipcRenderer.invoke("net:abort", id),
   needsFreshApproval: (name, args) => ipcRenderer.invoke("agent:needsFreshApproval", name, args),
   riskLevel: (name, args) => ipcRenderer.invoke("agent:riskLevel", name, args),
   runTool: (name, args) => ipcRenderer.invoke("agent:runTool", name, args),

@@ -81,7 +81,11 @@ export async function onRequestPost({ request, env }) {
     .join("\n\n");
 
   try {
-    const result = await engine.complete({ system, messages, tools, signal: AbortSignal.timeout(170_000) });
+    // Se o app desistir (botão de parar), cancela também a chamada ao modelo: não gasta tokens à toa.
+    const controller = new AbortController();
+    request.signal?.addEventListener?.("abort", () => controller.abort());
+    const timer = setTimeout(() => controller.abort(), 170_000);
+    const result = await engine.complete({ system, messages, tools, signal: controller.signal }).finally(() => clearTimeout(timer));
     return json({ ...result, label: engine.label, model: engine.id });
   } catch (err) {
     // Repetível só quando faz sentido tentar de novo: falha do servidor do provedor (5xx), tempo

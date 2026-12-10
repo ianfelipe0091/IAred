@@ -147,11 +147,19 @@ ipcMain.handle("app:openExternal", (_e, url) => {
 
 // ---------------- Rede ----------------
 // As chamadas ao servidor do KIRA e ao login saem daqui (Node), sem as restrições de CORS da página local.
-ipcMain.handle("net:request", async (_e, { url, method = "GET", headers = {}, body } = {}) => {
+const inflight = new Map(); // id → AbortController (o botão de parar cancela a requisição na hora)
+ipcMain.handle("net:request", async (_e, { url, method = "GET", headers = {}, body, id } = {}) => {
   if (!/^(https:\/\/|http:\/\/(127\.0\.0\.1|localhost)(:\d+)?\/)/.test(String(url))) throw new Error("Endereço não permitido.");
-  const res = await fetch(url, { method, headers, body, signal: AbortSignal.timeout(180_000) });
-  return { status: res.status, text: await res.text() };
+  const ctrl = new AbortController();
+  if (id) inflight.set(String(id), ctrl);
+  try {
+    const res = await fetch(url, { method, headers, body, signal: AbortSignal.any([ctrl.signal, AbortSignal.timeout(180_000)]) });
+    return { status: res.status, text: await res.text() };
+  } finally {
+    if (id) inflight.delete(String(id));
+  }
 });
+ipcMain.handle("net:abort", (_e, id) => inflight.get(String(id))?.abort());
 
 // ---------------- Atualização ----------------
 
