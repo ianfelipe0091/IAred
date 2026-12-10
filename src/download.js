@@ -64,33 +64,26 @@ async function load() {
   } else {
     $("#release-line").textContent = "Escolha o instalador: o download começa na hora.";
   }
-  // Os links já apontam para /baixar/arquivo/… (download direto pelo site do KIRA).
-  // Aqui só entram o tamanho e o aviso dos que ainda não estão disponíveis.
-  if (data.files) {
-    for (const link of $$("[data-kind]")) {
-      const f = files[link.dataset.kind];
-      const meta = link.querySelector(".meta");
-      if (f) {
-        if (meta) meta.textContent = [meta.textContent.startsWith(".") ? meta.textContent : "", fmtSize(f.size)].filter(Boolean).join(" · ");
-        link.title = f.name;
-      } else {
-        link.classList.add("off");
-        link.setAttribute("aria-disabled", "true");
-        link.setAttribute("tabindex", "-1");
-        if (meta) meta.textContent = "em breve";
-      }
+  // Os botões sempre funcionam: já apontam para /baixar/arquivo/… (que busca a release na hora).
+  // A consulta de versões aqui é só cosmética — preenche o tamanho quando dá certo.
+  for (const link of $$("[data-kind]")) {
+    const f = files[link.dataset.kind];
+    const meta = link.querySelector(".meta");
+    if (f) {
+      if (meta) meta.textContent = [meta.textContent.startsWith(".") ? meta.textContent : "", fmtSize(f.size)].filter(Boolean).join(" · ");
+      link.title = f.name;
     }
   }
-  // Botão principal: o instalador do sistema de quem visita.
+  // Botão principal: o instalador do sistema de quem visita (sempre ativo).
   const kind = MAIN_KIND[os];
-  const f = kind && files[kind];
-  if (f) {
+  if (kind) {
+    const f = files[kind];
     $("#main-download").href = `/baixar/arquivo/${kind}`;
     $("#main-download").setAttribute("download", "");
     $("#main-icon").innerHTML = ICONS[os];
     $("#main-label").textContent = `Baixar para ${OS_NAME[os]}${os === "linux" ? (linuxArm ? " ARM64" : " x86_64") : ""}`;
     const others = Object.keys(OS_NAME).filter((k) => k !== os).map((k) => OS_NAME[k]);
-    $("#main-note").textContent = `${f.name} · ${fmtSize(f.size)} · também para ${others.join(" e ")}`;
+    $("#main-note").textContent = `${f ? `${f.name} · ${fmtSize(f.size)} · ` : ""}também para ${others.join(" e ")}`;
   } else {
     $("#main-icon").innerHTML = ICONS.download;
     if (os === "mobile") $("#main-note").textContent = "O KIRA Agent é para computador. No celular, use o KIRA na web.";
