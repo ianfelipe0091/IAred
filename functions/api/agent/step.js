@@ -1,6 +1,6 @@
 import { authenticate } from "../../_lib/auth.js";
 import { AGENT_INTRO, sanitizeAgentMessages, sanitizeTools } from "../../_lib/agent.js";
-import { pruneImages } from "../../_lib/toolcalls.js";
+import { compactHistory, pruneImages } from "../../_lib/toolcalls.js";
 import { loadLimits, loadPromptConfig } from "../../_lib/config.js";
 import { checkLimits, dbFor, dbStatus, loadProfile, recordUsage, serverKey } from "../../_lib/db.js";
 import { json } from "../../_lib/http.js";
@@ -28,9 +28,12 @@ export async function onRequestPost({ request, env }) {
   if (!engine) return json({ error: "Nenhum modelo de IA disponível. Configure um modelo no painel." }, 503);
   if (!engine.complete) return json({ error: "Este modelo não funciona no modo agente. Escolha outro modelo." }, 400);
 
-  const messages = pruneImages(sanitizeAgentMessages(body.messages));
+  let messages = pruneImages(sanitizeAgentMessages(body.messages));
   const tools = sanitizeTools(body.tools);
   if (!messages.length || messages[0].role !== "user") return json({ error: "Conversa inválida." }, 400);
+  // Conversa longa: encurta o histórico antigo em vez de recusar (as partes recentes ficam intactas).
+  const compact = compactHistory(messages);
+  messages = compact.messages;
   if (JSON.stringify(messages).length > MAX_TOTAL_CHARS) {
     return json({ error: "Conversa grande demais para o agente. Comece uma nova." }, 413);
   }
@@ -86,7 +89,7 @@ export async function onRequestPost({ request, env }) {
     request.signal?.addEventListener?.("abort", () => controller.abort());
     const timer = setTimeout(() => controller.abort(), 170_000);
     const result = await engine.complete({ system, messages, tools, signal: controller.signal }).finally(() => clearTimeout(timer));
-    return json({ ...result, label: engine.label, model: engine.id });
+    return json({ ...result, label: engine.label, model: engine.id, compacted: compact.compacted });
   } catch (err) {
     // Repetível só quando faz sentido tentar de novo: falha do servidor do provedor (5xx), tempo
     // esgotado (408) ou conexão perdida (0). Limite de uso (429) e erros do pedido (4xx) não.

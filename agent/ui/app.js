@@ -3,6 +3,7 @@
 import { icon } from "./icons.js";
 import { escapeHtml, renderMarkdown } from "./markdown.js";
 import { completeLocal, detectLocalModels } from "./local.js";
+import { compactHistory } from "./toolcalls.js";
 
 const $ = (s) => document.querySelector(s);
 const SERVER = "https://kira-cb0.pages.dev";
@@ -882,7 +883,7 @@ async function runAgent(conv, { scheduled = false, model } = {}) {
       touch();
       const body = {
         model: model || modelOf(conv),
-        messages: conv.messages.filter((m) => m.role !== "note").map(({ thinking, feedback, thumb, thumbs, ...m }) => m),
+        messages: compactHistory(conv.messages.filter((m) => m.role !== "note").map(({ thinking, feedback, thumb, thumbs, tookMs, ...m }) => m)).messages,
         tools: activeTools(),
         system: { platform: state.info.platform, release: state.info.release, arch: state.info.arch, shell: state.info.shell },
         timezone: TZ,

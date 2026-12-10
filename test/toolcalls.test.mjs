@@ -422,3 +422,60 @@ test("imagens: modelo que não aceita imagem → refaz uma vez sem imagem", asyn
     console.log = realLog;
   }
 });
+
+// Conversa longa de agente: pedido, depois 200 passos de ferramenta com saídas grandes.
+function longConversation(steps = 200, outSize = 8000) {
+  const msgs = [{ role: "user", content: "Tarefa inicial: organize os arquivos." }];
+  for (let i = 0; i < steps; i++) {
+    const id = `kiracall${String(i).padStart(4, "0")}`;
+    msgs.push({ role: "assistant", content: `passo ${i}`, tool_calls: [{ id, name: "run_command", arguments: { command: `ls ${i}` } }] });
+    msgs.push({ role: "tool", tool_call_id: id, name: "run_command", content: `saida-${i} ` + "x".repeat(outSize) });
+  }
+  msgs.push({ role: "user", content: "continue" });
+  return msgs;
+}
+const size = (ms) => ms.reduce((n, m) => n + (m.content || "").length + (m.tool_calls ? JSON.stringify(m.tool_calls).length : 0), 0);
+
+test("contexto: conversa pequena passa intacta", async () => {
+  const { compactHistory } = await import("../functions/_lib/toolcalls.js");
+  const msgs = longConversation(5, 100);
+  const r = compactHistory(msgs);
+  assert.equal(r.compacted, false);
+  assert.deepEqual(r.messages, msgs);
+});
+
+test("contexto: conversa enorme cabe no orçamento sem perder o pedido nem o fim", async () => {
+  const { compactHistory } = await import("../functions/_lib/toolcalls.js");
+  const msgs = longConversation(200, 8000); // ~1,6 milhão de caracteres
+  assert.ok(size(msgs) > 1_500_000);
+  const r = compactHistory(msgs);
+  assert.equal(r.compacted, true);
+  assert.ok(size(r.messages) <= 300_000, `ficou ${size(r.messages)}`);
+  assert.equal(r.messages[0].content, msgs[0].content); // pedido original preservado
+  assert.equal(r.messages.at(-1).content, "continue"); // mensagem mais nova preservada
+  // As saídas recentes continuam legíveis (início preservado).
+  assert.match(r.messages.at(-2).content, /^saida-199 /);
+  // Nenhum resultado de ferramenta sem a chamada correspondente.
+  const ids = new Set(r.messages.flatMap((m) => (m.tool_calls || []).map((c) => c.id)));
+  for (const m of r.messages) if (m.role === "tool") assert.ok(ids.has(m.tool_call_id), m.tool_call_id);
+  // Não altera o array original.
+  assert.equal(msgs[2].content.length, "saida-1 ".length + 8000);
+  // O histórico resultante segue válido para a API.
+  const api = toOpenAIMessages(r.messages, "sys");
+  for (let i = 0; i < api.length; i++) {
+    if (api[i].role === "tool") assert.ok(api[i - 1].role === "tool" || api[i - 1].tool_calls?.length, `tool solto em ${i}`);
+  }
+});
+
+test("contexto: extremo (saídas gigantes) remove as mais antigas e avisa", async () => {
+  const { compactHistory } = await import("../functions/_lib/toolcalls.js");
+  const msgs = longConversation(60, 400_000);
+  assert.ok(size(compactHistory(msgs).messages) <= 300_000); // orçamento padrão: só encurtar já basta
+  const r = compactHistory(msgs, { budget: 20_000 });
+  assert.ok(size(r.messages) <= 20_000, `ficou ${size(r.messages)}`);
+  assert.equal(r.messages[0].content, msgs[0].content);
+  assert.match(r.messages[1].content, /removida para caber/);
+  assert.equal(r.messages.at(-1).content, "continue");
+  const ids = new Set(r.messages.flatMap((m) => (m.tool_calls || []).map((c) => c.id)));
+  for (const m of r.messages) if (m.role === "tool") assert.ok(ids.has(m.tool_call_id));
+});

@@ -515,3 +515,56 @@ export function logToolDiagnostics(info) {
     // nunca derruba a requisição por causa de log
   }
 }
+
+// ---------------- Compactação do contexto ----------------
+
+// Tamanho do texto de uma mensagem (as imagens são contadas à parte, em pruneImages).
+const textLen = (m) => (m.content || "").length + (m.tool_calls?.length ? JSON.stringify(m.tool_calls).length : 0);
+const cutText = (s, head, tail, note) => (s.length <= head + tail + 80 ? s : `${s.slice(0, head)}\n[… ${note} …]${tail ? `\n${s.slice(-tail)}` : ""}`);
+
+/**
+ * Conversas longas (ex.: muitas ações de tela) crescem a cada passo, porque o histórico inteiro vai ao
+ * modelo de novo. Isto mantém o texto dentro de um orçamento, sem perder o fio da tarefa:
+ *  1) encurta saídas antigas de ferramenta (as `keepRecent` mais recentes ficam intactas);
+ *  2) encurta textos antigos muito longos;
+ *  3) se ainda passar, encurta mais e corta o miolo das saídas recentes enormes;
+ *  4) em último caso, remove as mensagens mais antigas (o primeiro pedido do usuário sempre fica).
+ * Mantém o histórico válido: nunca sobra resultado de ferramenta sem a chamada correspondente.
+ */
+export function compactHistory(messages, { budget = 300_000, keepRecent = 16 } = {}) {
+  let out = messages.map((m) => ({ ...m }));
+  const total = () => out.reduce((n, m) => n + textLen(m), 0);
+  if (total() <= budget) return { messages: out, compacted: false };
+
+  // Tudo a partir de `recent` fica intacto nas primeiras passadas.
+  let recent = 0;
+  for (let i = out.length - 1, seen = 0; i >= 0; i--) {
+    if (out[i].role === "tool" && ++seen > keepRecent) {
+      recent = i + 1;
+      break;
+    }
+  }
+  const NOTE = "saída antiga encurtada para caber no contexto";
+  for (let i = 0; i < recent; i++) {
+    if (out[i].role === "tool") out[i].content = cutText(out[i].content || "", 300, 0, NOTE);
+    else if (out[i].role === "assistant" && i > 0) out[i].content = cutText(out[i].content || "", 1200, 300, "texto antigo encurtado");
+  }
+  if (total() > budget) {
+    for (let i = 0; i < out.length; i++) {
+      const m = out[i];
+      if (m.role === "tool") out[i].content = i < recent ? cutText(m.content || "", 100, 0, NOTE) : cutText(m.content || "", 3000, 1000, "miolo da saída encurtado");
+      else if (m.role === "user" && i > 0) out[i].content = cutText(m.content || "", 4000, 1000, "mensagem longa encurtada");
+    }
+  }
+  if (total() > budget) {
+    // Remove as mais antigas (depois do primeiro pedido), até caber.
+    const first = out[0];
+    let rest = out.slice(1);
+    while (rest.length > 4 && [first, ...rest].reduce((n, m) => n + textLen(m), 0) > budget) rest.shift();
+    out = [first, { role: "user", content: "[Parte antiga desta conversa foi removida para caber no contexto. Continue a partir do que está abaixo.]" }, ...rest];
+  }
+  // Nada de resultado órfão (a API exige a chamada antes do resultado).
+  const callIds = new Set(out.flatMap((m) => (m.role === "assistant" ? (m.tool_calls || []).map((c) => c.id) : [])));
+  out = out.filter((m) => m.role !== "tool" || callIds.has(m.tool_call_id));
+  return { messages: out, compacted: true };
+}
