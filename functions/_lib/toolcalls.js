@@ -533,8 +533,18 @@ const cutText = (s, head, tail, note) => (s.length <= head + tail + 80 ? s : `${
  */
 export function compactHistory(messages, { budget = 300_000, keepRecent = 16 } = {}) {
   let out = messages.map((m) => ({ ...m }));
-  const total = () => out.reduce((n, m) => n + textLen(m), 0);
-  if (total() <= budget) return { messages: out, compacted: false };
+  // Tamanho de cada mensagem calculado uma vez e mantido em dia (linear: conversas com milhares de
+  // passos precisam caber no limite de CPU do servidor).
+  const sizes = out.map(textLen);
+  let total = sizes.reduce((a, b) => a + b, 0);
+  if (total <= budget) return { messages: out, compacted: false };
+  const setContent = (i, text) => {
+    const m = out[i];
+    total -= sizes[i];
+    m.content = text;
+    sizes[i] = textLen(m);
+    total += sizes[i];
+  };
 
   // Tudo a partir de `recent` fica intacto nas primeiras passadas.
   let recent = 0;
@@ -546,25 +556,39 @@ export function compactHistory(messages, { budget = 300_000, keepRecent = 16 } =
   }
   const NOTE = "saída antiga encurtada para caber no contexto";
   for (let i = 0; i < recent; i++) {
-    if (out[i].role === "tool") out[i].content = cutText(out[i].content || "", 300, 0, NOTE);
-    else if (out[i].role === "assistant" && i > 0) out[i].content = cutText(out[i].content || "", 1200, 300, "texto antigo encurtado");
+    if (out[i].role === "tool") setContent(i, cutText(out[i].content || "", 300, 0, NOTE));
+    else if (out[i].role === "assistant" && i > 0) setContent(i, cutText(out[i].content || "", 1200, 300, "texto antigo encurtado"));
   }
-  if (total() > budget) {
+  if (total > budget) {
     for (let i = 0; i < out.length; i++) {
       const m = out[i];
-      if (m.role === "tool") out[i].content = i < recent ? cutText(m.content || "", 100, 0, NOTE) : cutText(m.content || "", 3000, 1000, "miolo da saída encurtado");
-      else if (m.role === "user" && i > 0) out[i].content = cutText(m.content || "", 4000, 1000, "mensagem longa encurtada");
+      if (m.role === "tool") setContent(i, i < recent ? cutText(m.content || "", 100, 0, NOTE) : cutText(m.content || "", 3000, 1000, "miolo da saída encurtado"));
+      else if (m.role === "user" && i > 0) setContent(i, cutText(m.content || "", 4000, 1000, "mensagem longa encurtada"));
     }
   }
-  if (total() > budget) {
+  if (total > budget) {
     // Remove as mais antigas (depois do primeiro pedido), até caber.
-    const first = out[0];
-    let rest = out.slice(1);
-    while (rest.length > 4 && [first, ...rest].reduce((n, m) => n + textLen(m), 0) > budget) rest.shift();
-    out = [first, { role: "user", content: "[Parte antiga desta conversa foi removida para caber no contexto. Continue a partir do que está abaixo.]" }, ...rest];
+    const note = { role: "user", content: "[Parte antiga desta conversa foi removida para caber no contexto. Continue a partir do que está abaixo.]" };
+    total += note.content.length;
+    let from = 1;
+    while (out.length - from > 4 && total > budget) total -= sizes[from++];
+    out = [out[0], note, ...out.slice(from)];
   }
   // Nada de resultado órfão (a API exige a chamada antes do resultado).
   const callIds = new Set(out.flatMap((m) => (m.role === "assistant" ? (m.tool_calls || []).map((c) => c.id) : [])));
   out = out.filter((m) => m.role !== "tool" || callIds.has(m.tool_call_id));
   return { messages: out, compacted: true };
 }
+
+// ---------------- Compactação por resumo (como no Claude) ----------------
+// Quando a conversa enche, o modelo escreve um resumo do que importa e a conversa segue a partir dele.
+export const COMPACT_SYSTEM =
+  "Você é o módulo de memória do KIRA, um agente que trabalha no computador do usuário. Sua única tarefa agora é resumir a conversa recebida para que o trabalho continue num contexto novo, sem perder nada importante. Não chame ferramentas e não continue a tarefa: escreva só o resumo.";
+export const COMPACT_REQUEST = `Resuma a conversa acima para o trabalho continuar num contexto novo. Escreva em português, em tópicos curtos, com:
+1. Objetivo do usuário e todos os pedidos feitos (inclusive mudanças de rumo).
+2. O que já foi feito e descoberto: comandos, arquivos, caminhos, URLs, resultados e valores exatos que importam.
+3. Estado atual: onde a tarefa parou, o que deu certo e o que deu errado.
+4. O que ainda falta fazer.
+5. Preferências e decisões do usuário.
+Seja específico e objetivo (no máximo umas 1200 palavras). Não invente nada que não esteja na conversa.`;
+export const COMPACT_PREFIX = "[Resumo da conversa até aqui. O histórico anterior foi compactado para caber no contexto.]";

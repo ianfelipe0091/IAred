@@ -1,6 +1,6 @@
 import { authenticate } from "../../_lib/auth.js";
 import { AGENT_INTRO, sanitizeAgentMessages, sanitizeTools } from "../../_lib/agent.js";
-import { compactHistory, pruneImages } from "../../_lib/toolcalls.js";
+import { COMPACT_REQUEST, COMPACT_SYSTEM, compactHistory, pruneImages, stripImages } from "../../_lib/toolcalls.js";
 import { loadLimits, loadPromptConfig } from "../../_lib/config.js";
 import { checkLimits, dbFor, dbStatus, loadProfile, recordUsage, serverKey } from "../../_lib/db.js";
 import { json } from "../../_lib/http.js";
@@ -28,12 +28,15 @@ export async function onRequestPost({ request, env }) {
   if (!engine) return json({ error: "Nenhum modelo de IA disponível. Configure um modelo no painel." }, 503);
   if (!engine.complete) return json({ error: "Este modelo não funciona no modo agente. Escolha outro modelo." }, 400);
 
+  // purpose "compact": o app pede um resumo da conversa para compactá-la (sem ferramentas, sem imagens).
+  const summarizing = body.purpose === "compact";
   let messages = pruneImages(sanitizeAgentMessages(body.messages));
-  const tools = sanitizeTools(body.tools);
+  const tools = summarizing ? [] : sanitizeTools(body.tools);
   if (!messages.length || messages[0].role !== "user") return json({ error: "Conversa inválida." }, 400);
   // Conversa longa: encurta o histórico antigo em vez de recusar (as partes recentes ficam intactas).
-  const compact = compactHistory(messages);
+  const compact = compactHistory(summarizing ? stripImages(messages) : messages);
   messages = compact.messages;
+  if (summarizing) messages.push({ role: "user", content: COMPACT_REQUEST });
   if (JSON.stringify(messages).length > MAX_TOTAL_CHARS) {
     return json({ error: "Conversa grande demais para o agente. Comece uma nova." }, 413);
   }
@@ -44,7 +47,8 @@ export async function onRequestPost({ request, env }) {
   let profile = null;
   if (auth.user && (await dbStatus(env)).state === "ready") {
     const db = dbFor(auth, auth.token, await serverKey(env));
-    const newTurn = messages[messages.length - 1].role === "user";
+    // O resumo da compactação conta como passo do agente, não como mensagem do usuário.
+    const newTurn = !summarizing && messages[messages.length - 1].role === "user";
     const kind = newTurn ? "message" : "agent_step";
     const [limit, p] = await Promise.all([
       newTurn ? loadLimits(env).then((l) => checkLimits(db, l)) : checkLimits(db, AGENT_STEP_LIMITS, "agent_step"),
@@ -69,7 +73,7 @@ export async function onRequestPost({ request, env }) {
   ]
     .filter(Boolean)
     .join(", ");
-  const system = [
+  const system = summarizing ? COMPACT_SYSTEM : [
     buildSystemPrompt({
       general: instructions.all?.text,
       specific: instructions.models[engine.id]?.text,

@@ -479,3 +479,13 @@ test("contexto: extremo (saídas gigantes) remove as mais antigas e avisa", asyn
   const ids = new Set(r.messages.flatMap((m) => (m.tool_calls || []).map((c) => c.id)));
   for (const m of r.messages) if (m.role === "tool") assert.ok(ids.has(m.tool_call_id));
 });
+
+test("contexto: conversa com milhares de passos compacta rápido (limite de CPU do servidor)", async () => {
+  const { compactHistory } = await import("../functions/_lib/toolcalls.js");
+  const msgs = longConversation(1500, 1000);
+  const t = performance.now();
+  const r = compactHistory(msgs);
+  const ms = performance.now() - t;
+  assert.ok(ms < 60, `levou ${ms.toFixed(1)} ms`);
+  assert.ok(size(r.messages) <= 300_000);
+});
